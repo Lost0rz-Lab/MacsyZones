@@ -89,7 +89,7 @@ class GitHubAPI {
     let session = URLSession.shared
 
     func checkLatestRelease(onChecked: @escaping ((version: String, url: URL)?) -> Void) {
-        let urlString = "https://api.github.com/repos/rohanrhu/MacsyZones/releases/latest"
+        let urlString = "https://api.github.com/repos/Lost0rz-Lab/MacsyZones/releases/latest"
         guard let url = URL(string: urlString) else {
             onChecked(nil)
             return

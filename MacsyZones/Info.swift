@@ -1,7 +1,7 @@
 //
 // MacsyZones, macOS system utility for managing windows on your Mac.
 //
-// https://macsyzones.com
+// https://github.com/Lost0rz-Lab/MacsyZones/releases
 //
 // Copyright © 2024, Oğuzhan Eroğlu <meowingcate@gmail.com> (https://meowingcat.io)
 //
@@ -291,7 +291,7 @@ struct UpdateFailedView: View {
                     HStack {
                         Image(systemName: "arrow.down.circle.fill")
                             .foregroundColor(.blue)
-                        Text("Visit our website to get the latest version.")
+                        Text("Visit the Releases page to get the latest version.")
                             .font(.system(size: 12))
                     }
                 }

@@ -21,8 +21,6 @@ class MacsyReady: ObservableObject {
 }
 
 let macsyReady = MacsyReady()
-let macsyProLock = ProLock()
-let donationReminder = DonationReminder()
 let appUpdater = AppUpdater()
 
 @available(macOS 12.0, *)
@@ -386,7 +384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
         }
         .start()
         
-        checkUpdateState()
+        // Customized builds are updated manually from this fork's Releases page.
     }
     
     
