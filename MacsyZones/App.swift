@@ -60,6 +60,7 @@ final class WindowObserverManager {
     private struct AppEntry {
         let observer: AXObserver
         let appElement: AXUIElement
+        let application: NSRunningApplication
         var observedWindowIDs: Set<UInt32> = []
         var observedElements: [UInt32: AXUIElement] = [:]
     }
@@ -111,9 +112,14 @@ final class WindowObserverManager {
 
     @discardableResult
     func observeApp(pid: pid_t, attempt: Int = 0) -> Bool {
-        guard pid > 0 else { return false }
+        guard pid > 0, let application = NSRunningApplication(processIdentifier: pid),
+              !application.isTerminated else { return false }
 
-        if entries[pid] != nil { return true }
+        if let entry = entries[pid] {
+            if !entry.application.isTerminated && entry.application.launchDate == application.launchDate { return true }
+            removeApp(pid: pid)
+            forgetAssignedWindows(pid: pid)
+        }
 
         let appElement = AXUIElementCreateApplication(pid)
 
@@ -135,6 +141,7 @@ final class WindowObserverManager {
                 let delayNanoseconds = UInt64(150_000_000 * (attempt + 1))
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: delayNanoseconds)
+                    guard self.isCurrentApplication(application) else { return }
                     self.observeApp(pid: pid, attempt: attempt + 1)
                 }
             }
@@ -143,13 +150,33 @@ final class WindowObserverManager {
 
         CFRunLoopAddSource(observerRunLoop, AXObserverGetRunLoopSource(observer), .defaultMode)
 
-        entries[pid] = AppEntry(observer: observer, appElement: appElement)
+        entries[pid] = AppEntry(observer: observer, appElement: appElement, application: application)
 
         return true
     }
 
+    private func isCurrentApplication(_ application: NSRunningApplication) -> Bool {
+        guard !application.isTerminated,
+              let current = NSRunningApplication(processIdentifier: application.processIdentifier),
+              !current.isTerminated else { return false }
+        return current.launchDate == application.launchDate
+    }
+
+    // Queued AX callbacks must still belong to the current observer and,
+    // for move/resize, the current registered AX object.
+    func acceptsCallback(observer: AXObserver, element: AXUIElement, requiresWindow: Bool) -> Bool {
+        guard let entry = entries.values.first(where: { CFEqual($0.observer, observer) }),
+              isCurrentApplication(entry.application) else { return false }
+        if !requiresWindow { return true }
+        guard let identity = SnapWindowIdentity(element),
+              identity.pid == entry.application.processIdentifier,
+              let registered = entry.observedElements[identity.windowId] else { return false }
+        return CFEqual(registered, element)
+    }
+
     func observeWindow(pid: pid_t, element: AXUIElement, attempt: Int = 0) {
-        guard pid > 0 else { return }
+        guard pid > 0, let application = NSRunningApplication(processIdentifier: pid),
+              isCurrentApplication(application) else { return }
 
         switch checkStandardWindow(element) {
         case .notStandard:
@@ -211,10 +238,15 @@ final class WindowObserverManager {
             debugLog("Giving up on pid \(pid) window after repeated AX errors; it won't be observed.")
             return
         }
+        guard let application = NSRunningApplication(processIdentifier: pid),
+              isCurrentApplication(application) else { return }
         let delayNanoseconds = UInt64(150_000_000 * (attempt + 1))
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: delayNanoseconds)
-            self.observeWindow(pid: pid, element: element, attempt: attempt + 1)
+            guard self.isCurrentApplication(application),
+                  let identity = SnapWindowIdentity(element), identity.pid == pid,
+                  let fresh = identity.refresh(), CFEqual(fresh, element) else { return }
+            self.observeWindow(pid: pid, element: fresh, attempt: attempt + 1)
         }
     }
 
@@ -625,6 +657,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
 
         let pid = app.processIdentifier
         Task { @MainActor in
+            // Do not let a queued termination of an old process purge a
+            // newly launched application that has reused the PID.
+            if let current = NSRunningApplication(processIdentifier: pid),
+               !current.isTerminated, current.launchDate != app.launchDate { return }
             WindowObserverManager.shared.removeApp(pid: pid)
             forgetAssignedWindows(pid: pid)
         }
@@ -632,21 +668,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
 
     @objc func handleAppActivation(_ notification: Notification) {
         if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
-            let pid = app.processIdentifier
-            Task { @MainActor in
-                guard !WindowObserverManager.shared.hasObservedWindows(forPid: pid) else { return }
-                DispatchQueue.global(qos: .utility).async {
-                    self.scanWindows(forPid: pid)
-                }
-            }
-        }
-
-        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
-            let pid = app.processIdentifier
-            Task { @MainActor in
-                DispatchQueue.global(qos: .utility).async {
-                    self.scanWindows(forPid: pid)
-                }
+            DispatchQueue.global(qos: .utility).async {
+                self.scanWindows(forPid: app.processIdentifier, expectedApplication: app)
             }
         }
 
@@ -680,7 +703,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
         }
     }
     
-    func scanWindows(forPid pid: pid_t) {
+    func scanWindows(forPid pid: pid_t, expectedApplication: NSRunningApplication? = nil) {
+        guard let application = expectedApplication ?? NSRunningApplication(processIdentifier: pid),
+              !application.isTerminated,
+              let current = NSRunningApplication(processIdentifier: pid),
+              !current.isTerminated, current.launchDate == application.launchDate else { return }
         let element = AXUIElementCreateApplication(pid)
 
         var windowListRef: CFTypeRef?
@@ -690,7 +717,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
         guard let windowList = windowListRef as? [AXUIElement] else { return }
 
         Task { @MainActor in
-            guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return }
+            guard !application.isTerminated,
+                  let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+                  app.launchDate == application.launchDate else { return }
             self.startObserving(pid: pid)
             WindowObserverManager.shared.reconcile(pid: pid, axWindows: windowList)
             for window in windowList {

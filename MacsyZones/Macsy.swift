@@ -211,6 +211,9 @@ func getWindowID(from axElement: AXUIElement) -> UInt32? {
 func onObserverNotification(observer: AXObserver, element: AXUIElement, notification: CFString, refcon: UnsafeMutableRawPointer?) {
     let name = notification as String
     Task { @MainActor in
+        let requiresWindow = name == kAXWindowMovedNotification || name == kAXWindowResizedNotification
+        guard WindowObserverManager.shared.acceptsCallback(observer: observer, element: element,
+                                                            requiresWindow: requiresWindow) else { return }
         switch name {
         case kAXWindowMovedNotification:
             if isEditing || isSnapResizing || isQuickSnapping {
@@ -856,6 +859,7 @@ func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
           let screen = resolveScreen(screenNumber: screenNumber),
           let space = SpaceLayoutPreferences.getSpaceContext(on: screen),
           space.number == workspaceNumber,
+          isWindowVisibleForSnap(identity),
           let goal = SnapFitPolicy.usableTarget(target, within: visibleAXRect(on: screen)) else { return }
     if sectionNumber >= 0 {
         guard layout.layoutType == .zone, layout.sectionConfigs[sectionNumber] != nil else { return }
@@ -874,7 +878,8 @@ func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
     let visible = visibleAXRect(on: screen)
     let assignmentIsCurrent = {
         guard let currentScreen = resolveScreen(screenNumber: screenNumber),
-              SpaceLayoutPreferences.getSpaceContext(on: currentScreen)?.id == space.id else { return false }
+              SpaceLayoutPreferences.getSpaceContext(on: currentScreen)?.id == space.id,
+              isWindowVisibleForSnap(identity) else { return false }
         return userLayouts.layouts[layoutName] === layout && layout.geometryRevision == revision
             && SnapFitPolicy.matches(visibleAXRect(on: currentScreen), visible)
     }
@@ -906,6 +911,17 @@ func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
         } else {
             PlacedWindows.fitResults[windowId] = result == .cancelled ? .failed : result
         }
+    }
+}
+
+// CG on-screen identity is a conservative visibility gate. It permits
+// intentional moves across active displays, but not writes after a window
+// disappears onto an inactive Space. It is not a private per-window Space API.
+func isWindowVisibleForSnap(_ identity: SnapWindowIdentity) -> Bool {
+    guard let visible = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+    return visible.contains {
+        ($0[kCGWindowNumber as String] as? UInt32) == identity.windowId &&
+        ($0[kCGWindowOwnerPID as String] as? Int32) == identity.pid
     }
 }
 
@@ -1391,9 +1407,7 @@ func assignedWindowInActiveScope(windowId: UInt32, screenNumber: Int, spaceID: U
           let element = assignedWindowElement(windowId: windowId),
           let actual = VerifiedSnap.frame(element),
           SnapFitPolicy.usableTarget(actual, within: visibleAXRect(on: screen)) != nil,
-          let visible = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-          visible.contains(where: { ($0[kCGWindowNumber as String] as? UInt32) == windowId &&
-              ($0[kCGWindowOwnerPID as String] as? Int32) == pid }) else { return nil }
+          isWindowVisibleForSnap(SnapWindowIdentity(pid: pid, windowId: windowId)) else { return nil }
     if PlacedWindows.isVerifiedMember(windowId: windowId) {
         reconcileAssignedGeometry(element: element)
         guard PlacedWindows.isVerifiedMember(windowId: windowId) else { return nil }

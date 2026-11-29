@@ -66,3 +66,6 @@ QuickSnap list selection also validates bounds and fresh window identity and sha
 
 ## D-WP01
 Correct both labeled deletion callbacks. Hard-hide previous layout on selection changes and on display/Space cleanup; synchronous teardown cancels controls and invalidates animation generations. Display topology changes stop the actual editing owner. Hover geometry derives from committed section geometry on the current screen, not stale overlay frames. Popover automatic preference restoration and switchToCurrent respect the feature flag. Native validation pending.
+
+## D-WP02
+Observer entries retain their originating running application; retries, activation scans, and termination delivery check application lifetime; move/resize callbacks require the current observer and registered element. Consolidated activation scan into one path. Assignment start and retry require visible CG owner/window identity in addition to target display and active ManagedSpaceID. This is a conservative on-screen gate, not proof of exact private per-window Space membership; cross-active-display explicit snaps remain allowed. Added hidden-before-start and hidden-during-retry scenarios. Native verification pending.
