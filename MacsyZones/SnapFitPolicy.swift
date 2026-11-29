@@ -1,5 +1,8 @@
 // Part of MacsyZones; licensed under GPL-3.0. See LICENSE.
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 enum SnapFitResult: String {
     case pending, exact, limited, failed, restoring, cancelled

@@ -67,7 +67,9 @@ final class GridLayoutWindow {
     func show() { showCalls += 1; isShown = true }
     func hide() { hideCalls += 1; isShown = false }
 }
-final class FakeUserLayouts { var currentLayout: UserLayout! }
+final class FakeUserLayouts {
+    var currentLayout = UserLayout(name: "initial", sectionConfigs: [])
+}
 let userLayouts = FakeUserLayouts()
 var isFitting = false
 var isEditing = false
