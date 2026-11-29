@@ -201,71 +201,30 @@ func getWindowID(from axElement: AXUIElement) -> UInt32? {
     }
 }
 
-private var lastWindowMoveProcessTime: TimeInterval = 0
-private let activeWindowMoveThrottle: TimeInterval = 1.0 / 120.0
-private let idleWindowMoveThrottle: TimeInterval = 0.1
-
-var shouldThrottleWindowMove: Bool {
-    let now = ProcessInfo.processInfo.systemUptime
-    let isDragging = CGEventSource.buttonState(.hidSystemState, button: .left)
-    let minInterval = isDragging ? activeWindowMoveThrottle : idleWindowMoveThrottle
-
-    if now - lastWindowMoveProcessTime < minInterval {
-        return true
-    }
-
-    lastWindowMoveProcessTime = now
-    return false
-}
-
+// AX callbacks originate on a dedicated observer run loop. All state reads
+// and writes are serialized on the main actor. Do not drop the sole move
+// notification for a second window through a global time throttle.
 func onObserverNotification(observer: AXObserver, element: AXUIElement, notification: CFString, refcon: UnsafeMutableRawPointer?) {
-    switch notification as String {
-    case kAXWindowMovedNotification:
-        if isEditing || isSnapResizing { return }
-        if shouldThrottleWindowMove { return }
-
-        var position: CGPoint = .zero
-        var positionRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRef) == .success,
-              let positionRef, CFGetTypeID(positionRef) == AXValueGetTypeID() else { return }
-        let positionValue = positionRef as! AXValue
-        guard AXValueGetType(positionValue) == .cgPoint,
-              AXValueGetValue(positionValue, .cgPoint, &position),
-              position.x.isFinite, position.y.isFinite else { return }
-
-        Task { @MainActor in
-            onWindowMoved(observer: observer,
-                          element: element,
-                          notification: notification,
-                          title: "",
-                          position: position)
-        }
-
-    case kAXWindowResizedNotification:
-        Task { @MainActor in
+    let name = notification as String
+    Task { @MainActor in
+        switch name {
+        case kAXWindowMovedNotification:
+            guard !isEditing, !isSnapResizing,
+                  let geometry = getElementSizeAndPosition(element: element),
+                  geometry.position.x.isFinite, geometry.position.y.isFinite else { return }
+            onWindowMoved(observer: observer, element: element, notification: notification,
+                          title: "", position: geometry.position)
+        case kAXWindowResizedNotification:
             reconcileAssignedGeometry(element: element)
-        }
-
-    case kAXWindowCreatedNotification:
-        debugLog("New window created, starting to observe it.")
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success else { return }
-        Task { @MainActor in
+        case kAXWindowCreatedNotification:
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(element, &pid) == .success else { return }
             WindowObserverManager.shared.observeWindow(pid: pid, element: element)
+        case kAXUIElementDestroyedNotification:
+            WindowObserverManager.shared.handleDestroyedWindow(observer: observer, element: element)
+        default:
+            break
         }
-
-    case kAXUIElementDestroyedNotification:
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success,
-              let windowID = getWindowID(from: element)
-        else { return }
-        Task { @MainActor in
-            WindowObserverManager.shared.forgetWindow(pid: pid, windowID: windowID)
-            forgetAssignedWindow(pid: pid, windowId: windowID)
-        }
-
-    default:
-        break
     }
 }
 
@@ -617,7 +576,7 @@ func getWindowDetails(element: AXUIElement) -> String {
 }
 
 // Called by main-thread mouse, shortcut and observer-delivery paths.
-private struct SnapWindowIdentity: Hashable {
+struct SnapWindowIdentity: Hashable {
     let pid: pid_t
     let windowId: UInt32
 

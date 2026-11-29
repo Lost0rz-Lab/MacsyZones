@@ -60,6 +60,7 @@ final class WindowObserverManager {
         let observer: AXObserver
         let appElement: AXUIElement
         var observedWindowIDs: Set<UInt32> = []
+        var observedElements: [UInt32: AXUIElement] = [:]
     }
 
     private var entries: [pid_t: AppEntry] = [:]
@@ -165,8 +166,14 @@ final class WindowObserverManager {
         }
         guard var entry = entries[pid] else { return }
 
-        let windowID = getWindowID(from: element)
-        if let windowID, entry.observedWindowIDs.contains(windowID) { return }
+        guard let identity = SnapWindowIdentity(element), identity.pid == pid else { return }
+        let windowID = identity.windowId
+        if entry.observedWindowIDs.contains(windowID),
+           let registered = entry.observedElements[windowID], CFEqual(registered, element) { return }
+        // Store identity before registration; callbacks are dispatched to the main actor.
+        entry.observedElements[windowID] = element
+        entry.observedWindowIDs.remove(windowID)
+        entries[pid] = entry
 
         let movedStatus = AXObserverAddNotification(entry.observer, element, kAXWindowMovedNotification as CFString, nil)
         let destroyedStatus = AXObserverAddNotification(entry.observer, element, kAXUIElementDestroyedNotification as CFString, nil)
@@ -188,10 +195,8 @@ final class WindowObserverManager {
             debugLog("Resize notification unavailable for pid \(pid): \(resizedStatus.rawValue)")
         }
 
-        if let windowID {
-            entry.observedWindowIDs.insert(windowID)
-            entries[pid] = entry
-        }
+        entry.observedWindowIDs.insert(windowID)
+        entries[pid] = entry
     }
 
     private func scheduleObserveRetry(pid: pid_t, element: AXUIElement, attempt: Int) {
@@ -218,42 +223,30 @@ final class WindowObserverManager {
     func reconcile(pid: pid_t, axWindows: [AXUIElement]) {
         guard pid > 0 else { return }
 
-        var axIDs = Set<UInt32>()
-        for window in axWindows {
-            if let id = getWindowID(from: window) { axIDs.insert(id) }
-        }
-
-        guard let cgList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-        else { return }
-
-        var missing = Set<UInt32>()
-        for info in cgList {
-            guard let ownerPID = info[kCGWindowOwnerPID as String] as? Int32, ownerPID == pid,
-                  let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                  let windowID = info[kCGWindowNumber as String] as? UInt32
-            else { continue }
-            if !axIDs.contains(windowID) { missing.insert(windowID) }
-        }
-
-        guard !missing.isEmpty else { return }
-
-        debugLog("Reconcile: pid \(pid) is missing \(missing.count) window(s) from AX; hunting for them.")
-
-        for windowID in missing {
-            var element = retrieveFreshWindowElement(for: windowID)
-
-            if element == nil {
-                let title = cgList.first {
-                    ($0[kCGWindowNumber as String] as? UInt32) == windowID
-                }?[kCGWindowName as String] as? String
-
-                if let title, !title.isEmpty,
-                   let found = retrieveFreshWindowElementByTitle(title: title) {
-                    element = found.element
+        let identities = axWindows.compactMap { SnapWindowIdentity($0) }
+        let axIDs = Set(identities.filter { $0.pid == pid }.map { $0.windowId })
+        // Use ALL windows, not only the visible Space. Never infer destruction
+        // from an incomplete AX enumeration or an unavailable CG snapshot.
+        guard let cgList = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else { return }
+        let cgIDs = Set(cgList.compactMap { info -> UInt32? in
+            guard (info[kCGWindowOwnerPID as String] as? Int32) == pid else { return nil }
+            return info[kCGWindowNumber as String] as? UInt32
+        })
+        if identities.count == axWindows.count && identities.allSatisfy({ $0.pid == pid }) {
+            let candidates = Set(entries[pid]?.observedElements.keys.map { $0 } ?? [])
+                .union(PlacedWindows.ownerPIDs.filter { $0.value == pid }.map { $0.key })
+            for id in candidates.subtracting(axIDs).subtracting(cgIDs) {
+                // Recheck live AX enumeration by identity before retiring state.
+                let identity = SnapWindowIdentity(pid: pid, windowId: id)
+                if identity.refresh() == nil {
+                    forgetWindow(pid: pid, windowID: id)
+                    forgetAssignedWindow(pid: pid, windowId: id)
                 }
             }
-
-            if let element {
+        }
+        for id in cgIDs.subtracting(axIDs) {
+            let identity = SnapWindowIdentity(pid: pid, windowId: id)
+            if let element = identity.refresh() {
                 observeWindow(pid: pid, element: element)
             }
         }
@@ -261,8 +254,30 @@ final class WindowObserverManager {
 
     func forgetWindow(pid: pid_t, windowID: UInt32) {
         guard var entry = entries[pid] else { return }
+        if let element = entry.observedElements.removeValue(forKey: windowID) {
+            for name in [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXUIElementDestroyedNotification] {
+                AXObserverRemoveNotification(entry.observer, element, name as CFString)
+            }
+        }
         entry.observedWindowIDs.remove(windowID)
         entries[pid] = entry
+    }
+
+    func handleDestroyedWindow(observer: AXObserver, element: AXUIElement) {
+        // The destroyed AX object may no longer expose PID/window ID.
+        guard let match = entries.first(where: { CFEqual($0.value.observer, observer) }),
+              let record = match.value.observedElements.first(where: { CFEqual($0.value, element) }) else { return }
+        let pid = match.key
+        let id = record.key
+        let identity = SnapWindowIdentity(pid: pid, windowId: id)
+        // A late notification must not retire a live replacement.
+        if let fresh = identity.refresh(), !CFEqual(fresh, element) {
+            forgetWindow(pid: pid, windowID: id)
+            observeWindow(pid: pid, element: fresh)
+            return
+        }
+        forgetWindow(pid: pid, windowID: id)
+        forgetAssignedWindow(pid: pid, windowId: id)
     }
 
     func removeApp(pid: pid_t) {
@@ -631,15 +646,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
         let result = AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &windowListRef)
         guard result == .success else { return }
 
-        let windowList = windowListRef as? [AXUIElement] ?? []
+        guard let windowList = windowListRef as? [AXUIElement] else { return }
 
         Task { @MainActor in
+            guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return }
             self.startObserving(pid: pid)
             WindowObserverManager.shared.reconcile(pid: pid, axWindows: windowList)
-        }
-
-        for window in windowList {
-            Task { @MainActor in
+            for window in windowList {
                 self.startObserving(pid: pid, element: window)
             }
         }

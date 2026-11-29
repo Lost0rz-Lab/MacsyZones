@@ -25,3 +25,6 @@ A resize session pins the initiating layout object, revision, display number, fu
 
 ## Notification and final commit follow-up
 Moved AX notifications reject unreadable, wrong-type and nonfinite positions rather than treating missing geometry as zero. Recent self-write suppression checks the current measured position, not a stale queued event. Final linked resize invalidates previous fit for each affected member before attempting a fresh snap, including members whose AX reference or display has become unavailable. Recovery is retained. Added one coordinator and one assignment scenario. Runtime notification routing still requires macOS acceptance.
+
+## Observer lifecycle follow-up (R1)
+Window observation records the exact PID/window identity and AX element at registration, removes the title fallback, and handles destruction on the main actor using the observer/element record. Reconcile only retires absent identities after successful typed AX enumeration and an all-window CG snapshot, with an additional identity lookup. All move callbacks are serialized on the main actor without global dropping; per-window coalescing is deferred until real AX throughput can be measured. macOS destruction, Space and event throughput tests remain required.
