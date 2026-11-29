@@ -93,6 +93,10 @@ class SpaceLayoutPreferences: UserData {
     }
 
     static func getSpaceNumber(on screen: NSScreen) -> Int? {
+        getSpaceContext(on: screen)?.number
+    }
+
+    static func getSpaceContext(on screen: NSScreen) -> (number: Int, id: UInt64)? {
         let connection = CGSMainConnectionID()
         guard let managed = CGSCopyManagedDisplaySpaces(connection)?.takeRetainedValue() as? [[String: Any]] else { return nil }
         if !NSScreen.screensHaveSeparateSpaces {
@@ -100,7 +104,7 @@ class SpaceLayoutPreferences: UserData {
             for display in managed {
                 if let spaces = display["Spaces"] as? [[String: Any]],
                    let index = spaces.firstIndex(where: { ($0["ManagedSpaceID"] as? UInt64) == activeID }) {
-                    return index + 1
+                    return (index + 1, activeID)
                 }
             }
             return nil
@@ -116,7 +120,7 @@ class SpaceLayoutPreferences: UserData {
               let activeID = current["ManagedSpaceID"] as? UInt64,
               let spaces = display["Spaces"] as? [[String: Any]],
               let index = spaces.firstIndex(where: { ($0["ManagedSpaceID"] as? UInt64) == activeID }) else { return nil }
-        return index + 1
+        return (index + 1, activeID)
     }
 
     override func save() {

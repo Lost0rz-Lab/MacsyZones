@@ -40,3 +40,6 @@ Zone overlay hide completions are fenced by visibility generation; hover work is
 
 ## Final source review follow-up
 Compensating retirement requires a fresh successful typed AX enumeration and a fresh CG absence, rather than treating refresh failure as closure. Replacing a registered AX element removes old registrations; a late destroy callback preserves a live replacement. Global resize cancellation also hides its old overlay. Assignment completion requires a fresh readable frame and rejects exact/limited state if the new measurement no longer supports it. Real AppKit/AX behavior and full compile still pending.
+
+## WP01 scope isolation
+Runtime membership records managed Space ID in addition to ordinal. Snap retries stop if the original Space is no longer active. Linked resize writes only to visible assigned windows in the initiating display/Space; other affected members are invalidated without writes. Cycling rechecks current scope and geometry. Busy interaction move callbacks still reconcile measured state. Destroy cleanup requires fresh absence evidence and retries once under the same registration. Added three assignment scenarios; no macOS execution yet.

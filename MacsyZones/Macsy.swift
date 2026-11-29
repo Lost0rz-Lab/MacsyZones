@@ -209,8 +209,11 @@ func onObserverNotification(observer: AXObserver, element: AXUIElement, notifica
     Task { @MainActor in
         switch name {
         case kAXWindowMovedNotification:
-            guard !isEditing, !isSnapResizing,
-                  let geometry = getElementSizeAndPosition(element: element),
+            if isEditing || isSnapResizing || isQuickSnapping {
+                reconcileAssignedGeometry(element: element)
+                return
+            }
+            guard let geometry = getElementSizeAndPosition(element: element),
                   geometry.position.x.isFinite, geometry.position.y.isFinite else { return }
             onWindowMoved(observer: observer, element: element, notification: notification,
                           title: "", position: geometry.position)
@@ -329,7 +332,10 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
     }
     if leftDown {
         guard let draggedWindowElement, let identity = SnapWindowIdentity(draggedWindowElement),
-              identity.matches(element) else { return }
+              identity.matches(element) else {
+            reconcileAssignedGeometry(element: element)
+            return
+        }
     }
 
     if let movingOnScreen = windowMovingOnScreen {
@@ -457,12 +463,14 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
                                               restoreSize: appSettings.fallbackToPreviousSize,
                                               mouseX: leftDown ? NSEvent.mouseLocation.x : nil)
             } else {
+                reconcileAssignedGeometry(element: element)
                 return
             }
         }
     }
     
     if PlacedWindows.isPlaced(windowId: windowId) {
+        reconcileAssignedGeometry(element: element)
         return
     }
     
@@ -842,6 +850,8 @@ func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
     guard let identity = SnapWindowIdentity(element), identity.windowId == windowId,
           let layout = userLayouts.layouts[layoutName],
           let screen = resolveScreen(screenNumber: screenNumber),
+          let space = SpaceLayoutPreferences.getSpaceContext(on: screen),
+          space.number == workspaceNumber,
           let goal = SnapFitPolicy.usableTarget(target, within: visibleAXRect(on: screen)) else { return }
     if sectionNumber >= 0 {
         guard layout.layoutType == .zone, layout.sectionConfigs[sectionNumber] != nil else { return }
@@ -859,12 +869,13 @@ func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
     let revision = layout.geometryRevision
     let visible = visibleAXRect(on: screen)
     let assignmentIsCurrent = {
-        guard let currentScreen = resolveScreen(screenNumber: screenNumber) else { return false }
+        guard let currentScreen = resolveScreen(screenNumber: screenNumber),
+              SpaceLayoutPreferences.getSpaceContext(on: currentScreen)?.id == space.id else { return false }
         return userLayouts.layouts[layoutName] === layout && layout.geometryRevision == revision
             && SnapFitPolicy.matches(visibleAXRect(on: currentScreen), visible)
     }
     PlacedWindows.place(windowId: windowId, screenNumber: screenNumber, workspaceNumber: workspaceNumber,
-                        layoutName: layoutName, sectionNumber: sectionNumber, element: element, ownerPID: identity.pid, fit: .pending)
+                        spaceID: space.id, layoutName: layoutName, sectionNumber: sectionNumber, element: element, ownerPID: identity.pid, fit: .pending)
     resizeAndMoveWindow(element: element, newPosition: goal.origin, newSize: goal.size,
                         retries: 4, isCurrent: assignmentIsCurrent) { result, resolved in
         guard PlacedWindows.ownerPIDs[windowId] == identity.pid else { return }
@@ -1020,9 +1031,9 @@ func reconcileAssignedGeometry(element: AXUIElement) {
           PlacedWindows.ownerPIDs[identity.windowId] == identity.pid,
           PlacedWindows.isVerifiedMember(windowId: identity.windowId),
           !VerifiedSnap.pending(windowId: identity.windowId),
-          let previous = PlacedWindows.verifiedFrames[identity.windowId],
-          let actual = VerifiedSnap.frame(element),
-          !SnapFitPolicy.matches(actual, previous) else { return }
+          let previous = PlacedWindows.verifiedFrames[identity.windowId] else { return }
+    let actual = VerifiedSnap.frame(element)
+    if let actual, SnapFitPolicy.matches(actual, previous) { return }
     PlacedWindows.fitResults[identity.windowId] = .failed
     PlacedWindows.verifiedFrames[identity.windowId] = actual
 }
@@ -1346,11 +1357,28 @@ func cycleWindowsInZone(forward: Bool) {
     debugLog("Cycled \(forward ? "forward" : "backward") to window \(targetWindow.windowId)")
 }
 
+// A historical assignment is not authority to move/raise a window on a
+// different desktop. Require a current display/Space and visible CG identity.
+func assignedWindowInActiveScope(windowId: UInt32, screenNumber: Int, spaceID: UInt64) -> AXUIElement? {
+    guard PlacedWindows.screens[windowId] == screenNumber,
+          PlacedWindows.spaceIDs[windowId] == spaceID,
+          let screen = resolveScreen(screenNumber: screenNumber),
+          SpaceLayoutPreferences.getSpaceContext(on: screen)?.id == spaceID,
+          let pid = PlacedWindows.ownerPIDs[windowId],
+          let element = assignedWindowElement(windowId: windowId),
+          let actual = VerifiedSnap.frame(element),
+          SnapFitPolicy.usableTarget(actual, within: visibleAXRect(on: screen)) != nil,
+          let visible = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+          visible.contains(where: { ($0[kCGWindowNumber as String] as? UInt32) == windowId &&
+              ($0[kCGWindowOwnerPID as String] as? Int32) == pid }) else { return nil }
+    return element
+}
+
 func getWindowsInSameZone(as windowId: UInt32) -> [(windowId: UInt32, element: AXUIElement)] {
     guard let sectionNumber = PlacedWindows.windows[windowId], sectionNumber >= 0,
           let layoutName = PlacedWindows.layouts[windowId],
           let screenNumber = PlacedWindows.screens[windowId],
-          let workspaceNumber = PlacedWindows.workspaces[windowId] else {
+          let spaceID = PlacedWindows.spaceIDs[windowId] else {
         return []
     }
     
@@ -1361,9 +1389,9 @@ func getWindowsInSameZone(as windowId: UInt32) -> [(windowId: UInt32, element: A
         if PlacedWindows.isVerifiedMember(windowId: otherWindowId), otherSectionNumber == sectionNumber,
            PlacedWindows.layouts[otherWindowId] == layoutName,
            PlacedWindows.screens[otherWindowId] == screenNumber,
-           PlacedWindows.workspaces[otherWindowId] == workspaceNumber,
-           let element = assignedWindowElement(windowId: otherWindowId) {
-            
+           let element = assignedWindowInActiveScope(windowId: otherWindowId, screenNumber: screenNumber, spaceID: spaceID) {
+            reconcileAssignedGeometry(element: element)
+            guard PlacedWindows.isVerifiedMember(windowId: otherWindowId) else { continue }
             windowsInZone.append((windowId: otherWindowId, element: element))
         }
     }

@@ -1798,6 +1798,7 @@ class SnapResizer: NSWindow {
     private var resizeScreenFrame: CGRect?
     private var liveResizedIDs: Set<UInt32> = []
     private var resizeSpaceNumber: Int?
+    private var resizeSpaceID: UInt64?
 
     func belongs(to overlay: LayoutWindow) -> Bool {
         resizeLayout?.materializedLayoutWindow === overlay
@@ -1817,7 +1818,7 @@ class SnapResizer: NSWindow {
               userLayouts.layouts[layout.name] === layout,
               userLayouts.currentLayout === layout, layout.geometryRevision == revision,
               let screen = resolveScreen(screenNumber: number),
-              let space = resizeSpaceNumber, SpaceLayoutPreferences.getSpaceNumber(on: screen) == space,
+              let space = resizeSpaceID, SpaceLayoutPreferences.getSpaceContext(on: screen)?.id == space,
               activeLinkedResizer === self,
               SnapFitPolicy.matches(screen.visibleFrame, visible),
               SnapFitPolicy.matches(screen.frame, full) else { return nil }
@@ -1841,6 +1842,7 @@ class SnapResizer: NSWindow {
         resizeVisibleFrame = nil
         resizeScreenFrame = nil
         resizeSpaceNumber = nil
+        resizeSpaceID = nil
         if activeLinkedResizer === self {
             activeLinkedResizer = nil
             isSnapResizing = false
@@ -1885,14 +1887,15 @@ class SnapResizer: NSWindow {
               !relatedSections.isEmpty,
               relatedSections.allSatisfy({ $0.sectionWindow.layoutWindow === overlay && layout.sectionConfigs[$0.sectionWindow.number] != nil }),
               let screen = getFocusedScreen(), let number = getScreenNumber(screen: screen),
-              let space = SpaceLayoutPreferences.getSpaceNumber(on: screen),
+              let space = SpaceLayoutPreferences.getSpaceContext(on: screen),
               self.screen == screen else { return }
         resizeLayout = layout
         resizeRevision = layout.geometryRevision
         resizeScreenNumber = number
         resizeVisibleFrame = screen.visibleFrame
         resizeScreenFrame = screen.frame
-        resizeSpaceNumber = space
+        resizeSpaceNumber = space.number
+        resizeSpaceID = space.id
         resizeSession = UUID()
         activeLinkedResizer = self
         isSnapResizing = true
@@ -1927,7 +1930,9 @@ class SnapResizer: NSWindow {
             finishResizeSession()
             overlay?.hide()
         }
-        guard draggedOnce, let (layout, screen) = validResizeContext() else { return }
+        guard draggedOnce, let (layout, screen) = validResizeContext(),
+              let scopeScreen = resizeScreenNumber, let scopeSpace = resizeSpaceID,
+              let scopeNumber = SpaceLayoutPreferences.getSpaceContext(on: screen)?.number else { return }
 
         // Compute every new zone from the same captured display before
         // mutating layout revision or resetting any overlay.
@@ -1950,13 +1955,14 @@ class SnapResizer: NSWindow {
             for (windowId, sectionNumber) in placed where sectionNumber == number {
                 guard PlacedWindows.canLinkedResize(windowId: windowId),
                       PlacedWindows.layouts[windowId] == layoutName else { continue }
+                // Shared template changes invalidate all affected members;
+                // only this gesture's visible display/Space receives writes.
+                let element = assignedWindowInActiveScope(windowId: windowId, screenNumber: scopeScreen, spaceID: scopeSpace)
+                let eligible = PlacedWindows.isVerifiedMember(windowId: windowId) || liveResizedIDs.contains(windowId)
                 invalidateAssignedFit(windowId: windowId)
-                guard let element = assignedWindowElement(windowId: windowId),
-                      let screenNumber = PlacedWindows.screens[windowId],
-                      let workspaceNumber = PlacedWindows.workspaces[windowId],
-                      let targetScreen = resolveScreen(screenNumber: screenNumber) else { continue }
-                snapAssignedWindow(element: element, windowId: windowId, target: config.getAXRect(on: targetScreen),
-                                   screenNumber: screenNumber, workspaceNumber: workspaceNumber,
+                guard eligible, let element else { continue }
+                snapAssignedWindow(element: element, windowId: windowId, target: config.getAXRect(on: screen),
+                                   screenNumber: scopeScreen, workspaceNumber: scopeNumber,
                                    layoutName: layoutName, sectionNumber: number)
             }
         }
@@ -2012,10 +2018,11 @@ class SnapResizer: NSWindow {
                     guard sectionNumber == section.number,
                           PlacedWindows.layouts[windowId] == layout.name,
                           PlacedWindows.canLinkedResize(windowId: windowId),
-                          let screenNumber = PlacedWindows.screens[windowId],
-                          let targetScreen = resolveScreen(screenNumber: screenNumber),
-                          let target = SnapFitPolicy.usableTarget(config.getAXRect(on: targetScreen), within: visibleAXRect(on: targetScreen)),
-                          let element = assignedWindowElement(windowId: windowId) else { continue }
+                          PlacedWindows.isVerifiedMember(windowId: windowId) || self.liveResizedIDs.contains(windowId),
+                          let screenNumber = self.resizeScreenNumber,
+                          let spaceID = self.resizeSpaceID,
+                          let element = assignedWindowInActiveScope(windowId: windowId, screenNumber: screenNumber, spaceID: spaceID),
+                          let target = SnapFitPolicy.usableTarget(config.getAXRect(on: screen), within: visibleAXRect(on: screen)) else { continue }
                     self.liveResizedIDs.insert(windowId)
                     PlacedWindows.fitResults[windowId] = .pending
                     resizeAndMoveWindow(element: element, newPosition: target.origin, newSize: target.size, retries: 1)

@@ -127,3 +127,8 @@ final class OriginalWindowProperties {
 }
 struct FakeDonation { func count() {} }
 let donationReminder = FakeDonation()
+
+final class SpaceLayoutPreferences {
+    static var context: (number: Int, id: UInt64)? = (1, 101)
+    static func getSpaceContext(on screen: NSScreen) -> (number: Int, id: UInt64)? { context }
+}

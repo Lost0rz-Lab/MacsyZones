@@ -7,6 +7,7 @@ func clearAssignments() {
     reset()
     for (id, pid) in Array(PlacedWindows.ownerPIDs) { forgetAssignedWindow(pid: pid, windowId: id) }
     userLayouts.layouts = ["Test": FakeLayout()]
+    SpaceLayoutPreferences.context = (1, 101)
 }
 clearAssignments()
 let constrained = window(101)
@@ -203,4 +204,26 @@ assign(detachSuccess)
 DispatchQueue.main.drain()
 detachAssignedWindowAfterMove(element: detachSuccess, windowId: 120, restoreSize: true, mouseX: nil)
 precondition(detachSuccess.rect.size == original.size && PlacedWindows.ownerPIDs[120] == nil)
-print("PASS: 18 assignment lifecycle scenarios")
+clearAssignments()
+let spaceSwitch = window(121)
+spaceSwitch.ignoreWrites = 2
+assign(spaceSwitch)
+let writesAtSwitch = spaceSwitch.positionWrites
+SpaceLayoutPreferences.context = (1, 102)
+DispatchQueue.main.drain()
+precondition(PlacedWindows.fitResults[121] == .failed && spaceSwitch.positionWrites == writesAtSwitch)
+precondition(OriginalWindowProperties.getWindowSize(for: 121) == original.size)
+clearAssignments()
+let unknownSpace = window(122)
+SpaceLayoutPreferences.context = nil
+assign(unknownSpace)
+DispatchQueue.main.drain()
+precondition(unknownSpace.positionWrites == 0 && PlacedWindows.ownerPIDs[122] == nil)
+clearAssignments()
+let smallMove = window(123)
+assign(smallMove)
+DispatchQueue.main.drain()
+smallMove.rect.origin.x += 5
+reconcileAssignedGeometry(element: smallMove)
+precondition(!PlacedWindows.isVerifiedMember(windowId: 123))
+print("PASS: 21 assignment lifecycle scenarios")

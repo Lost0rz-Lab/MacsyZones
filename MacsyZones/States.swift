@@ -54,17 +54,19 @@ class PlacedWindows {
     static var elements: [UInt32: AXUIElement] = [:]
     static var layouts: [UInt32: String] = [:]
     static var workspaces: [UInt32: Int] = [:]
+    static var spaceIDs: [UInt32: UInt64] = [:]
     static var screens: [UInt32: Int] = [:]
     static var ownerPIDs: [UInt32: pid_t] = [:]
     static var fitResults: [UInt32: SnapFitResult] = [:]
     static var verifiedFrames: [UInt32: CGRect] = [:]
     
-    static func place(windowId: UInt32, screenNumber: Int, workspaceNumber: Int, layoutName: String, sectionNumber: Int, element: AXUIElement, ownerPID: pid_t, fit: SnapFitResult = .pending) {
+    static func place(windowId: UInt32, screenNumber: Int, workspaceNumber: Int, spaceID: UInt64, layoutName: String, sectionNumber: Int, element: AXUIElement, ownerPID: pid_t, fit: SnapFitResult = .pending) {
         windows[windowId] = sectionNumber
         elements[windowId] = element
         layouts[windowId] = layoutName
         screens[windowId] = screenNumber
         workspaces[windowId] = workspaceNumber
+        spaceIDs[windowId] = spaceID
         ownerPIDs[windowId] = ownerPID
         fitResults[windowId] = fit
         verifiedFrames.removeValue(forKey: windowId)
@@ -76,6 +78,7 @@ class PlacedWindows {
         layouts.removeValue(forKey: windowId)
         screens.removeValue(forKey: windowId)
         workspaces.removeValue(forKey: windowId)
+        spaceIDs.removeValue(forKey: windowId)
         ownerPIDs.removeValue(forKey: windowId)
         fitResults.removeValue(forKey: windowId)
         verifiedFrames.removeValue(forKey: windowId)
@@ -87,6 +90,7 @@ class PlacedWindows {
         layouts.removeValue(forKey: windowId)
         screens.removeValue(forKey: windowId)
         workspaces.removeValue(forKey: windowId)
+        spaceIDs.removeValue(forKey: windowId)
     }
 
     static func canLinkedResize(windowId: UInt32) -> Bool {

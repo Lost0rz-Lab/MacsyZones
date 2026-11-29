@@ -303,8 +303,21 @@ final class WindowObserverManager {
             // enumeration rather than purging a potentially live window.
             return
         }
-        forgetWindow(pid: pid, windowID: id)
-        forgetAssignedWindow(pid: pid, windowId: id)
+        if confirmedMissingWindow(pid: pid, windowID: id) {
+            forgetWindow(pid: pid, windowID: id)
+            forgetAssignedWindow(pid: pid, windowId: id)
+        } else {
+            // Temporary AX failures must not erase recovery. Retry only
+            // while this exact registration is still current.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let entry = self.entries[pid], CFEqual(entry.observer, observer),
+                      let registered = entry.observedElements[id], CFEqual(registered, element),
+                      self.confirmedMissingWindow(pid: pid, windowID: id) else { return }
+                self.forgetWindow(pid: pid, windowID: id)
+                forgetAssignedWindow(pid: pid, windowId: id)
+            }
+        }
     }
 
     func removeApp(pid: pid_t) {
