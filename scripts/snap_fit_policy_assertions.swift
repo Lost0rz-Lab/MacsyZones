@@ -33,4 +33,9 @@ check(SnapFitPolicy.usableTarget(CGRect(x: 0, y: 0, width: 600, height: 800), wi
 check(SnapFitPolicy.usableTarget(goalOutside(), within: visible) == nil, "fully outside usable screen")
 check(SnapFitPolicy.usableTarget(target, within: visible) == target, "in-bounds region unchanged")
 func goalOutside() -> CGRect { CGRect(x: 1300, y: 0, width: 100, height: 100) }
-print("PASS: 17 snap geometry and decision assertions")
+let raw = CGRect(x: 0, y: 0, width: 600, height: 800)
+let edited = CGRect(x: 0, y: 25, width: 680, height: 775)
+check(SnapFitPolicy.preserveClippedEdges(raw: raw, visible: visible, edited: edited) == CGRect(x: 0, y: 0, width: 680, height: 800), "preserve hidden edge while adjusting boundary")
+let movedEdge = CGRect(x: 0, y: 45, width: 600, height: 755)
+check(SnapFitPolicy.preserveClippedEdges(raw: raw, visible: visible, edited: movedEdge) == movedEdge, "honor intentional movement of clipped edge")
+print("PASS: 19 snap geometry and decision assertions")

@@ -292,63 +292,24 @@ func getHoveredSectionWindow() -> SectionWindow? {
     let mouseLocation = NSEvent.mouseLocation
     
     if isFitting {
-        if appSettings.snapHighlightStrategy != .centerProximity && appSettings.prioritizeCenterToSnap {
-            for sectionWindow in userLayouts.currentLayout.layoutWindow.sectionWindows {
-                let screenSize = focusedScreen.frame
-                let bounds = sectionWindow.getBounds(for: focusedScreen)
-                let width = bounds.widthPercentage * screenSize.width
-                let height = bounds.heightPercentage * screenSize.height
-                let x = focusedScreen.frame.origin.x + (bounds.xPercentage * screenSize.width + width / 2) - 50
-                let y = focusedScreen.frame.origin.y + (bounds.yPercentage * screenSize.height + height / 2) - 50
-                
-                if mouseLocation.x > x && mouseLocation.x < x + 100 && mouseLocation.y > y && mouseLocation.y < y + 100 {
-                    hoveredSectionWindow = sectionWindow
-                    break
-                }
-            }
+        let candidates = userLayouts.currentLayout.layoutWindow.sectionWindows.compactMap { section -> (section: SectionWindow, frame: CGRect)? in
+            guard let frame = SnapFitPolicy.usableTarget(section.sectionConfig.getRect(on: focusedScreen), within: focusedScreen.visibleFrame),
+                  frame.contains(mouseLocation) else { return nil }
+            return (section, frame)
         }
-        
+        func distance(_ frame: CGRect) -> CGFloat {
+            hypot(mouseLocation.x - frame.midX, mouseLocation.y - frame.midY)
+        }
+        if appSettings.snapHighlightStrategy != .centerProximity && appSettings.prioritizeCenterToSnap {
+            hoveredSectionWindow = candidates.first {
+                abs(mouseLocation.x - $0.frame.midX) <= 50 && abs(mouseLocation.y - $0.frame.midY) <= 50
+            }?.section
+        }
         if hoveredSectionWindow == nil {
-            let sortedSectionWindows: [SectionWindow]
-            
             if appSettings.snapHighlightStrategy == .centerProximity {
-                sortedSectionWindows = userLayouts.currentLayout.layoutWindow.sectionWindows.sorted {
-                    let screenSize = focusedScreen.frame
-                    let screenOrigin = focusedScreen.frame.origin
-                    
-                    let bounds1 = $0.getBounds(for: focusedScreen)
-                    let center1X = screenOrigin.x + bounds1.xPercentage * screenSize.width + (bounds1.widthPercentage * screenSize.width) / 2
-                    let center1Y = screenOrigin.y + bounds1.yPercentage * screenSize.height + (bounds1.heightPercentage * screenSize.height) / 2
-                    let distance1 = sqrt(pow(mouseLocation.x - center1X, 2) + pow(mouseLocation.y - center1Y, 2))
-                    
-                    let bounds2 = $1.getBounds(for: focusedScreen)
-                    let center2X = screenOrigin.x + bounds2.xPercentage * screenSize.width + (bounds2.widthPercentage * screenSize.width) / 2
-                    let center2Y = screenOrigin.y + bounds2.yPercentage * screenSize.height + (bounds2.heightPercentage * screenSize.height) / 2
-                    let distance2 = sqrt(pow(mouseLocation.x - center2X, 2) + pow(mouseLocation.y - center2Y, 2))
-                    
-                    return distance1 < distance2
-                }
+                hoveredSectionWindow = candidates.min { distance($0.frame) < distance($1.frame) }?.section
             } else {
-                sortedSectionWindows = userLayouts.currentLayout.layoutWindow.sectionWindows.sorted {
-                    let frame1 = $0.window.frame
-                    let frame2 = $1.window.frame
-                    return (frame1.width * frame1.height) < (frame2.width * frame2.height)
-                }
-            }
-            
-            for sectionWindow in sortedSectionWindows {
-                let screenSize = focusedScreen.frame
-                let screenOrigin = focusedScreen.frame.origin
-                let bounds = sectionWindow.getBounds(for: focusedScreen)
-                let width = bounds.widthPercentage * screenSize.width
-                let height = bounds.heightPercentage * screenSize.height
-                let x = screenOrigin.x + bounds.xPercentage * screenSize.width
-                let y = screenOrigin.y + bounds.yPercentage * screenSize.height
-                
-                if mouseLocation.x > x && mouseLocation.x < x + width && mouseLocation.y > y && mouseLocation.y < y + height {
-                    hoveredSectionWindow = sectionWindow
-                    break
-                }
+                hoveredSectionWindow = candidates.min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }?.section
             }
         }
     }
@@ -367,7 +328,7 @@ func getHoveredSectionWindow() -> SectionWindow? {
 func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFString, title: String, position: CGPoint) {
     guard macsyReady.isReady, !isEditing, !isSnapResizing, !isQuickSnapping else { return }
     let leftDown = NSEvent.pressedMouseButtons & 1 != 0
-    if leftDown, dragMouseMoved, let candidate = dragCandidate,
+    if leftDown, let candidate = dragCandidate,
        candidate.identity.matches(element), draggedWindowElement == nil,
        let mouse = mouseAXPosition() {
         var role: CFTypeRef?
@@ -378,8 +339,12 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
         let dx = mouse.x - candidate.mouse.x, dy = mouse.y - candidate.mouse.y
         let wx = position.x - candidate.origin.x, wy = position.y - candidate.origin.y
         // A movement notification alone is not proof of a drag: AX writes also emit it.
-        if hypot(dx, dy) >= 3, hypot(wx, wy) >= 2,
-           hypot(dx - wx, dy - wy) <= 20 {
+        let pointerDistance = hypot(dx, dy)
+        let windowDistance = hypot(wx, wy)
+        let sameDirection = dx * wx + dy * wy > 0
+        let pending = VerifiedSnap.pending(windowId: candidate.identity.windowId)
+        if (dragMouseMoved || pointerDistance >= 5), pointerDistance >= 3, windowDistance >= 2,
+           sameDirection, (!pending || hypot(dx - wx, dy - wy) <= 20) {
             draggedWindowElement = element
             draggedWindowInitialPosition = candidate.origin
             VerifiedSnap.cancel(candidate.identity)

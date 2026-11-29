@@ -740,15 +740,16 @@ struct SectionConfig: Codable {
     
     func getUpdated(for targetWindow: NSWindow, on targetScreen: NSScreen) -> SectionConfig {
         var sectionConfig = self
-        
-        let width = targetWindow.frame.size.width
-        let height = targetWindow.frame.size.height
+        let edited = targetWindow.frame
+        guard let frame = SnapFitPolicy.preserveClippedEdges(raw: getRect(on: targetScreen), visible: targetScreen.visibleFrame, edited: edited) else { return self }
+        let width = frame.size.width
+        let height = frame.size.height
         
         var x: CGFloat
         let y: CGFloat
         
-        x = targetWindow.frame.origin.x - targetScreen.frame.origin.x
-        y = targetWindow.frame.origin.y - targetScreen.frame.origin.y
+        x = frame.origin.x - targetScreen.frame.origin.x
+        y = frame.origin.y - targetScreen.frame.origin.y
         
         sectionConfig.heightPercentage = height / targetScreen.frame.size.height
         sectionConfig.widthPercentage = width / targetScreen.frame.size.width

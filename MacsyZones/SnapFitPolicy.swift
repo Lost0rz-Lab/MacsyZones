@@ -21,6 +21,16 @@ enum SnapFitPolicy {
         return valid(clipped) ? clipped : nil
     }
 
+    static func preserveClippedEdges(raw: CGRect, visible: CGRect, edited: CGRect) -> CGRect? {
+        guard let shown = usableTarget(raw, within: visible), valid(edited) else { return nil }
+        let minX = raw.minX < shown.minX && abs(edited.minX - shown.minX) <= tolerance ? raw.minX : edited.minX
+        let minY = raw.minY < shown.minY && abs(edited.minY - shown.minY) <= tolerance ? raw.minY : edited.minY
+        let maxX = raw.maxX > shown.maxX && abs(edited.maxX - shown.maxX) <= tolerance ? raw.maxX : edited.maxX
+        let maxY = raw.maxY > shown.maxY && abs(edited.maxY - shown.maxY) <= tolerance ? raw.maxY : edited.maxY
+        let result = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        return valid(result) ? result : nil
+    }
+
     static func samePosition(_ a: CGPoint, _ b: CGPoint) -> Bool {
         abs(a.x - b.x) <= tolerance && abs(a.y - b.y) <= tolerance
     }

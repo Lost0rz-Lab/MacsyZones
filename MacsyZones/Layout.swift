@@ -1470,6 +1470,14 @@ class LayoutWindow: ObservableObject {
             for sectionWindow in sortedSectionWindows {
                 sectionWindow.editorWindow.orderOut(nil)
                 sectionWindow.reset(sectionConfig: sectionWindow.sectionConfig)
+                // Use the same usable area as the AX snap target; editor geometry remains raw.
+                if let screen = getFocusedScreen() {
+                    guard let shown = SnapFitPolicy.usableTarget(sectionWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) else {
+                        sectionWindow.window.orderOut(nil)
+                        continue
+                    }
+                    sectionWindow.window.setFrame(shown, display: true, animate: false)
+                }
                 sectionWindow.window.alphaValue = 0
                 
                 NSAnimationContext.runAnimationGroup { context in
