@@ -31,9 +31,13 @@ class SpaceLayoutPreferences: UserData {
     func set(screenNumber: Int, spaceNumber: Int, layoutName: String) {
         lastSaveError = nil
         let previous = spaces
-        guard updateReference(screenNumber: screenNumber, spaceNumber: spaceNumber, layoutName: layoutName) else { return }
+        let previousData = data
+        guard updateReference(screenNumber: screenNumber, spaceNumber: spaceNumber, layoutName: layoutName) else {
+            lastSaveError = CocoaError(.fileWriteUnknown)
+            return
+        }
         save()
-        if lastSaveError != nil { spaces = previous }
+        if lastSaveError != nil { spaces = previous; data = previousData }
     }
 
     @discardableResult
@@ -70,6 +74,7 @@ class SpaceLayoutPreferences: UserData {
 
     func setCurrent(layoutName: String) {
         guard let (screenNumber, spaceNumber) = SpaceLayoutPreferences.getCurrentScreenAndSpace() else {
+            lastSaveError = CocoaError(.fileWriteUnknown)
             debugLog("Unable to get the current screen and space")
             return
         }

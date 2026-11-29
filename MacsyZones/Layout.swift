@@ -658,20 +658,19 @@ class SectionWindow: Hashable, ObservableObject {
     @Published var windowSize: CGSize = .zero
     
     var editorWindow: NSWindow!
-    var layoutWindow: LayoutWindow!
+    weak var layoutWindow: LayoutWindow!
     var window: NSWindow!
     var sectionConfig: SectionConfig
     var editorWindowDelegate: EditorSectionWindowDelegate?
     
-    var isEditing: Bool { layoutWindow.isEditing }
+    var isEditing: Bool { layoutWindow?.isEditing ?? false }
     
-    let onDelete: ((SectionWindow) -> Void)
+    private var disposed = false
 
     init(number: Int, layoutWindow: LayoutWindow, sectionConfig: SectionConfig, onDelete: @escaping ((SectionWindow) -> Void)) {
         self.number = number
         self.sectionConfig = sectionConfig
         self.layoutWindow = layoutWindow
-        self.onDelete = onDelete
         
         let contentRect = sectionConfig.getRect()
         self.windowSize = contentRect.size
@@ -715,7 +714,8 @@ class SectionWindow: Hashable, ObservableObject {
         editorWindow.standardWindowButton(.zoomButton)?.isHidden = false
         
         let editorSectionView = EditorSectionView(
-            onDelete: { [unowned self] in
+            onDelete: { [weak self] in
+                guard let self, !self.disposed else { return }
                 onDelete(self)
             },
             sectionWindow: self,
@@ -732,7 +732,23 @@ class SectionWindow: Hashable, ObservableObject {
         editorWindow.orderOut(nil)
     }
     
+    func dispose() {
+        guard !disposed else { return }
+        disposed = true
+        editorWindow.delegate = nil
+        editorWindowDelegate = nil
+        for child in [window, editorWindow].compactMap({ $0 }) {
+            child.parent?.removeChildWindow(child)
+            child.orderOut(nil)
+            child.contentView = nil
+            child.isReleasedWhenClosed = false
+            child.close()
+        }
+        layoutWindow = nil
+    }
+
     func reset(sectionConfig: SectionConfig) {
+        guard !disposed else { return }
         number = sectionConfig.number!
         self.sectionConfig = sectionConfig
         
@@ -936,12 +952,12 @@ class LayoutWindow: ObservableObject {
         
         let hostingView = NSHostingView(rootView: EditorBarView(
             layoutWindow: self, 
-            onNewSection: onNewSection, 
+            onNewSection: { [weak self] in self?.onNewSection() },
             onSmartPadding: { [weak self] in
                 self?.applySmartPadding()
             },
-            onSave: onSave, 
-            onCancel: onCancel
+            onSave: { [weak self] in self?.onSave() },
+            onCancel: { [weak self] in self?.onCancel() }
         ))
         editorBarWindow.contentView = hostingView
         editorBarHostingView = hostingView
@@ -956,7 +972,7 @@ class LayoutWindow: ObservableObject {
         
         for i in 0..<sectionConfigs.count {
             let sectionConfig = sectionConfigs[i]
-            let sectionWindow = SectionWindow(number: sectionConfig.number!, layoutWindow: self, sectionConfig: sectionConfig, onDelete: onSectionDelete)
+            let sectionWindow = SectionWindow(number: sectionConfig.number!, layoutWindow: self, sectionConfig: sectionConfig, onDelete: { [weak self] section in self?.onSectionDelete(section) })
             
             self.sectionConfigs[sectionConfig.number!] = sectionConfig
             sectionWindows.append(sectionWindow)
@@ -1187,7 +1203,7 @@ class LayoutWindow: ObservableObject {
         
         for (key, snapResizer) in activeSnapResizers {
             if !newActiveKeys.contains(key) {
-                snapResizer.orderOut(nil)
+                snapResizer.retire()
             }
         }
         
@@ -1347,6 +1363,8 @@ class LayoutWindow: ObservableObject {
         
         if !isUnsaved {
             unsavedRemovedSectionWindows.append(sectionWindow)
+        } else {
+            sectionWindow.dispose()
         }
         
         sectionConfigs.removeValue(forKey: number)
@@ -1362,7 +1380,7 @@ class LayoutWindow: ObservableObject {
         let number = nextNumber
         var newSectionConfig = SectionConfig.defaultSection
         newSectionConfig.number = number
-        let sectionWindow = SectionWindow(number: number, layoutWindow: self, sectionConfig: newSectionConfig, onDelete: onSectionDelete)
+        let sectionWindow = SectionWindow(number: number, layoutWindow: self, sectionConfig: newSectionConfig, onDelete: { [weak self] section in self?.onSectionDelete(section) })
         sectionWindows.append(sectionWindow)
         
         sectionWindow.editorWindow.orderFront(nil)
@@ -1409,8 +1427,7 @@ class LayoutWindow: ObservableObject {
         layout.sectionConfigs = configs
         reconcileLayoutAssignments(layoutName: name, sectionMapping: mapping)
         for removed in unsavedRemovedSectionWindows {
-            removed.window.close()
-            removed.editorWindow.close()
+            removed.dispose()
         }
         unsavedNewSectionConfigs.removeAll()
         unsavedNewSectionWindows.removeAll()
@@ -1495,6 +1512,7 @@ class LayoutWindow: ObservableObject {
             let horizontalButtonWidth: CGFloat = 50
             let horizontalButtonHeight: CGFloat = 8
             
+            for resizer in sectionResizers where !resizer.isMouseOverResizer { resizer.retire() }
             sectionResizers = sectionResizers.filter { $0.isMouseOverResizer }
             
             for sectionWindow in sectionWindows {
@@ -1604,14 +1622,13 @@ class LayoutWindow: ObservableObject {
         isShown = false
         layoutSwitcherPanel.hide()
         
+        // Dispose synchronously before removing tracking.
         for sectionResizer in sectionResizers {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.35
-                sectionResizer.animator().alphaValue = 0
-            }, completionHandler: { [weak self] in
-                guard let self, self.visibilityRevision == revision, !self.isShown else { return }
+            if sectionResizer.isMouseOverResizer {
                 sectionResizer.orderOut(nil)
-            })
+            } else {
+                sectionResizer.retire()
+            }
         }
         sectionResizers = sectionResizers.filter { $0.isMouseOverResizer }
         
@@ -1701,7 +1718,8 @@ class LayoutWindow: ObservableObject {
         }
         
         for unsavedSectionWindow in unsavedNewSectionWindows {
-            sectionWindows.removeAll(where: { $0.number == unsavedSectionWindow.number })
+            sectionWindows.removeAll(where: { $0 === unsavedSectionWindow })
+            unsavedSectionWindow.dispose()
         }
         
         unsavedNewSectionConfigs.removeAll()
@@ -1722,14 +1740,25 @@ class LayoutWindow: ObservableObject {
         cancelLinkedResize(for: self)
         visibilityRevision = UUID()
         isShown = false
-        for resizer in sectionResizers { resizer.orderOut(nil); resizer.close() }
+        if let monitor = mouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMonitor = nil
+        }
+        let resizers = sectionResizers + Array(activeSnapResizers.values)
         sectionResizers.removeAll()
         activeSnapResizers.removeAll()
-        for sectionWindow in sectionWindows {
-            sectionWindow.window.close()
-            sectionWindow.editorWindow.close()
-        }
-        
+        for resizer in resizers { resizer.retire() }
+        let sections = sectionWindows + unsavedNewSectionWindows + unsavedRemovedSectionWindows
+        sectionWindows.removeAll()
+        unsavedNewSectionWindows.removeAll()
+        unsavedRemovedSectionWindows.removeAll()
+        unsavedNewSectionConfigs.removeAll()
+        for section in sections { section.dispose() }
+        editorBarHostingView = nil
+        editorBarWindow.contentView = nil
+        window.contentView = nil
+        window.isReleasedWhenClosed = false
+        editorBarWindow.isReleasedWhenClosed = false
         window.close()
         editorBarWindow.close()
     }
@@ -1790,6 +1819,18 @@ class SnapResizer: NSWindow {
     private var liveResizedIDs: Set<UInt32> = []
     private var resizeSpaceNumber: Int?
     private var resizeSpaceID: UInt64?
+    private var retired = false
+
+    func retire() {
+        guard !retired else { return }
+        retired = true
+        cancelResizeSession(hideOverlay: false)
+        orderOut(nil)
+        contentView = nil
+        relatedSections.removeAll()
+        isReleasedWhenClosed = false
+        close()
+    }
 
     func belongs(to overlay: LayoutWindow) -> Bool {
         resizeLayout?.materializedLayoutWindow === overlay
@@ -1869,6 +1910,7 @@ class SnapResizer: NSWindow {
     }
     
     override func mouseDown(with event: NSEvent) {
+        guard !retired else { return }
         cancelLinkedResize()
         finishResizeSession()
         draggedOnce = false
@@ -2273,6 +2315,8 @@ class GridLayoutWindow {
         shownScreenNumber = nil
         selectionState.reset()
         window.orderOut(nil)
+        window.contentView = nil
+        window.isReleasedWhenClosed = false
         window.close()
     }
 

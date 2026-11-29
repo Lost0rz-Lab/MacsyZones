@@ -38,33 +38,24 @@ func isQuickSnapShortcut(_ event: NSEvent, requiredModifiers: [Substring], requi
 
 @available(macOS 12.0, *)
 func quickSnap(sectionNumber: Int, element: AXUIElement, windowId: UInt32) {
-    let section = userLayouts.currentLayout.layoutWindow.sectionWindows.first(where: { $0.sectionConfig.number! == sectionNumber })
+    guard quickSnapper.isOpen, userLayouts.currentLayout.layoutType == .zone,
+          let identity = SnapWindowIdentity(element), identity.windowId == windowId,
+          let fresh = identity.refresh() else { return }
+    let section = userLayouts.currentLayout.layoutWindow.sectionWindows.first(where: { $0.sectionConfig.number == sectionNumber })
     
     if let section, section.window != nil {
         guard let (screenNumber, workspaceNumber) = SpaceLayoutPreferences.getCurrentScreenAndSpace() else { return }
         
         guard let screen = resolveScreen(screenNumber: screenNumber) else { return }
-        snapAssignedWindow(element: element, windowId: windowId, target: section.sectionConfig.getAXRect(on: screen),
+        snapAssignedWindow(element: fresh, windowId: windowId, target: section.sectionConfig.getAXRect(on: screen),
                            screenNumber: screenNumber, workspaceNumber: workspaceNumber,
                            layoutName: userLayouts.currentLayoutName, sectionNumber: sectionNumber)
 
-        var pid: pid_t = 0
-        AXUIElementGetPid(element, &pid)
-        
-        if let app = NSRunningApplication(processIdentifier: pid) {
+        if let app = NSRunningApplication(processIdentifier: identity.pid) {
             app.activate()
-            AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+            AXUIElementPerformAction(fresh, kAXRaiseAction as CFString)
         }
-        
-        NSApp.activate(ignoringOtherApps: true)
-        quickSnapper.panel.makeKey()
-        quickSnapper.panel.orderFront(nil)
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) {
-            NSApp.activate(ignoringOtherApps: true)
-            quickSnapper.panel.makeKey()
-            quickSnapper.panel.orderFront(nil)
-        }
+        quickSnapper.refocusAfterSnap()
     }
 }
 
@@ -505,6 +496,20 @@ class QuickSnapper: ObservableObject {
 
     private func isCurrentLifecycle(_ generation: Int) -> Bool {
         generation == lifecycleGeneration
+    }
+
+    func refocusAfterSnap() {
+        guard isOpen else { return }
+        let generation = lifecycleGeneration
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKey()
+        panel.orderFront(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
+            guard let self, self.isOpen, self.isCurrentLifecycle(generation) else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            self.panel.makeKey()
+            self.panel.orderFront(nil)
+        }
     }
 
     private func clampSelectedIndex() {
