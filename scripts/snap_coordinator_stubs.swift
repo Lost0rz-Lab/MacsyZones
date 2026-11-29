@@ -9,9 +9,10 @@ struct AXValue {
     var point: CGPoint?
     var size: CGSize?
 }
-struct DarwinBoolean {
+struct DarwinBoolean: ExpressibleByBooleanLiteral {
     var boolValue: Bool
     init(_ value: Bool) { boolValue = value }
+    init(booleanLiteral value: Bool) { boolValue = value }
 }
 let kAXWindowsAttribute = "windows"
 let kAXSizeAttribute = "size"
