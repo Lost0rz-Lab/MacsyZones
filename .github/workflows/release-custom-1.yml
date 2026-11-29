@@ -1,0 +1,106 @@
+name: Release MacsyZones v3.1.1-custom.1
+on:
+  push:
+    branches: ['release/v3.1.1-custom.1']
+    paths: ['.github/workflows/release-custom-1.yml']
+permissions:
+  contents: read
+concurrency:
+  group: release-custom-1
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: 92f04f1c544f113f3443c612c6330377cbfc8335
+  SOURCE_TREE: 40b24e730e5f8da84213290dbc90e9ad630ee185
+  TAG: v3.1.1-custom.1
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 92f04f1c544f113f3443c612c6330377cbfc8335
+          persist-credentials: false
+      - name: Validate exact source and run full regression
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          git diff --check
+          xcodebuild -version
+          for check in scripts/check_snap_fit_policy.sh scripts/check_snap_coordinator.sh scripts/check_lazy_lifecycle.sh scripts/check_quicksnapper_lifecycle.sh scripts/check_layout_journal.sh; do
+            bash "$check"
+          done
+          python3 scripts/check_custom_edition.py
+      - name: Build Release for Apple Silicon and verify bundle
+        run: |
+          set -euo pipefail
+          xcodebuild -project MacsyZones.xcodeproj -scheme MacsyZones \
+            -configuration Release -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/macsy-release" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$RUNNER_TEMP/macsy-release/Build/Products/Release/MacsyZones.app"
+          test -x "$app/Contents/MacOS/MacsyZones"
+          test "$(lipo -archs "$app/Contents/MacOS/MacsyZones")" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 3.1.1
+          python3 scripts/check_custom_edition.py "$app"
+          codesign --force --sign - --deep "$app"
+          codesign --verify --deep --strict "$app"
+      - name: Package and verify DMG and corresponding source
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/macsy-release-stage"
+          app="$RUNNER_TEMP/macsy-release/Build/Products/Release/MacsyZones.app"
+          mkdir -p "$stage" dist
+          ditto "$app" "$stage/MacsyZones.app"
+          ln -s /Applications "$stage/Applications"
+          cp LICENSE "$stage/LICENSE.txt"
+          printf '%s\n' "Independent MacsyZones custom edition $TAG" "Source: $SOURCE_SHA" "Apple Silicon (arm64); Release configuration; ad-hoc signed; not Apple notarized." "GPLv3; original copyright and license retained." "Corresponding source: https://github.com/Lost0rz-Lab/MacsyZones/releases/tag/$TAG" > "$stage/RELEASE.txt"
+          hdiutil create -volname "MacsyZones" -srcfolder "$stage" -format UDZO -ov "dist/MacsyZones-$TAG-arm64.dmg"
+          hdiutil verify "dist/MacsyZones-$TAG-arm64.dmg"
+          git archive --format=tar.gz --prefix="MacsyZones-$TAG/" -o "dist/MacsyZones-$TAG-source.tar.gz" "$SOURCE_SHA"
+          (cd dist && shasum -a 256 "MacsyZones-$TAG-arm64.dmg" "MacsyZones-$TAG-source.tar.gz" > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
+          ls -lh dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macsyzones-custom-release
+          path: dist/
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: macsyzones-custom-release
+          path: dist
+      - name: Verify package and publish a new release only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          test "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$SOURCE_SHA"
+          test "$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq 'length')" -eq 0
+          test "$(gh api --paginate "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id")" = ""
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ## 独立维护版本 / Independent custom edition
+          - 新增应用内简体中文、英语及跟随系统语言选择；修复实际界面、布局编辑、帮助及原生提示的语言资源切换。
+          - 整合已验证的多窗口吸附及自定义布局改进。
+          - Apple Silicon (arm64), Release build. Ad-hoc signed, not notarized by Apple.
+          - Adds in-app language selection and correct explicit language resource resolution; includes verified window snapping and custom layout improvements.
+          - Source: 92f04f1c544f113f3443c612c6330377cbfc8335.
+          - GPLv3; original MacsyZones copyright and license remain in force. Corresponding modified source is attached.
+          NOTES
+          gh release create "$TAG" --target "$SOURCE_SHA" --draft --title "MacsyZones $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          gh release upload "$TAG" "dist/MacsyZones-$TAG-arm64.dmg" "dist/MacsyZones-$TAG-source.tar.gz" dist/SHA256SUMS.txt
+          test "$(gh release view "$TAG" --json assets --jq '.assets | length')" -eq 3
+          gh release view "$TAG" --json assets,tagName,targetCommitish,isDraft
+          test "$(gh release view "$TAG" --json targetCommitish --jq .targetCommitish)" = "$SOURCE_SHA"
+          gh release edit "$TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$SOURCE_SHA"
+          gh release view "$TAG" --json url,assets,tagName,isDraft,isPrerelease
