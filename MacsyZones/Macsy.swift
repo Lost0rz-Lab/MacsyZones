@@ -226,10 +226,12 @@ func onObserverNotification(observer: AXObserver, element: AXUIElement, notifica
 
         var position: CGPoint = .zero
         var positionRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRef) == .success,
-           let positionValue = positionRef {
-            AXValueGetValue(positionValue as! AXValue, AXValueType.cgPoint, &position)
-        }
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRef) == .success,
+              let positionRef, CFGetTypeID(positionRef) == AXValueGetTypeID() else { return }
+        let positionValue = positionRef as! AXValue
+        guard AXValueGetType(positionValue) == .cgPoint,
+              AXValueGetValue(positionValue, .cgPoint, &position),
+              position.x.isFinite, position.y.isFinite else { return }
 
         Task { @MainActor in
             onWindowMoved(observer: observer,
@@ -672,9 +674,11 @@ private enum VerifiedSnap {
         guard let identity = SnapWindowIdentity(element) else { return false }
         if active[identity] != nil { return true }
         guard NSEvent.pressedMouseButtons & 1 == 0, let last = recent[identity] else { return false }
-        if SnapFitPolicy.samePosition(last.position, position) { return true }
-        // The notification can contain a position sampled before completion.
-        return frame(element).map { SnapFitPolicy.samePosition(last.position, $0.origin) } ?? false
+        // An old notification may still carry the just-completed position
+        // even though an external move already happened. Prefer the current
+        // measured frame, and fail open if it cannot be read.
+        guard let actual = frame(element) else { return false }
+        return SnapFitPolicy.samePosition(last.position, actual.origin)
     }
 
     static func resizable(_ element: AXUIElement) -> Bool? {
@@ -1018,6 +1022,20 @@ func reconcileLayoutAssignments(layoutName: String, renamedTo: String? = nil,
         if let renamedTo, PlacedWindows.isPlaced(windowId: id) {
             PlacedWindows.layouts[id] = renamedTo
         }
+    }
+}
+
+// Invalidate affected membership before applying a committed geometry change.
+// A missing AX element or display must not leave an old exact fit eligible for cycling.
+func invalidateAssignedFit(windowId: UInt32) {
+    guard PlacedWindows.canLinkedResize(windowId: windowId),
+          let pid = PlacedWindows.ownerPIDs[windowId] else { return }
+    VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: windowId))
+    PlacedWindows.fitResults[windowId] = .failed
+    if let element = assignedWindowElement(windowId: windowId), let actual = VerifiedSnap.frame(element) {
+        PlacedWindows.verifiedFrames[windowId] = actual
+    } else {
+        PlacedWindows.verifiedFrames.removeValue(forKey: windowId)
     }
 }
 

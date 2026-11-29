@@ -1895,8 +1895,9 @@ class SnapResizer: NSWindow {
             related.sectionWindow.reset(sectionConfig: config)
             for (windowId, sectionNumber) in placed where sectionNumber == number {
                 guard PlacedWindows.canLinkedResize(windowId: windowId),
-                      PlacedWindows.layouts[windowId] == layoutName,
-                      let element = assignedWindowElement(windowId: windowId),
+                      PlacedWindows.layouts[windowId] == layoutName else { continue }
+                invalidateAssignedFit(windowId: windowId)
+                guard let element = assignedWindowElement(windowId: windowId),
                       let screenNumber = PlacedWindows.screens[windowId],
                       let workspaceNumber = PlacedWindows.workspaces[windowId],
                       let targetScreen = resolveScreen(screenNumber: screenNumber) else { continue }

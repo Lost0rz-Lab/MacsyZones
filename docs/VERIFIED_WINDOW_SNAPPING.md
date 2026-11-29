@@ -22,3 +22,6 @@ External moves with user-only fallback enabled now invalidate measured fit witho
 
 ## Linked resize transaction follow-up
 A resize session pins the initiating layout object, revision, display number, full frame and visible frame; stale mouse-up or delayed writes cannot commit into a different layout. A common delta is clamped before any zone is resized, keeping opposing edges together and every region at least one logical point wide/high. Abandoned immediate writes are marked failed rather than left pending; the recovery snapshot remains available. No automatic rollback writes on a stale context. Six new pure geometry assertions; real AppKit gesture, monitor-change and layout-switch acceptance remains required.
+
+## Notification and final commit follow-up
+Moved AX notifications reject unreadable, wrong-type and nonfinite positions rather than treating missing geometry as zero. Recent self-write suppression checks the current measured position, not a stale queued event. Final linked resize invalidates previous fit for each affected member before attempting a fresh snap, including members whose AX reference or display has become unavailable. Recovery is retained. Added one coordinator and one assignment scenario. Runtime notification routing still requires macOS acceptance.
