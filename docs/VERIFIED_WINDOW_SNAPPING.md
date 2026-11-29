@@ -37,3 +37,6 @@ Rename/delete migrate every saved desktop reference. Changed grid geometry detac
 
 ## Interaction follow-up (R3b)
 Zone overlay hide completions are fenced by visibility generation; hover work is tied to the originating layout object/revision and cursor push/pop is balanced per view. Hover resizer eligibility requires a matching display and Space plus measured frame intersection. Hover discovery is suspended during an active resize. Real AppKit animation and cursor tests remain required.
+
+## Final source review follow-up
+Compensating retirement requires a fresh successful typed AX enumeration and a fresh CG absence, rather than treating refresh failure as closure. Replacing a registered AX element removes old registrations; a late destroy callback preserves a live replacement. Global resize cancellation also hides its old overlay. Assignment completion requires a fresh readable frame and rejects exact/limited state if the new measurement no longer supports it. Real AppKit/AX behavior and full compile still pending.

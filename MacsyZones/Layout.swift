@@ -1771,9 +1771,12 @@ enum SnapResizerMode {
 private weak var activeLinkedResizer: SnapResizer?
 
 func cancelLinkedResize(for overlay: LayoutWindow? = nil) {
-    guard let resizer = activeLinkedResizer else { return }
+    guard let resizer = activeLinkedResizer else {
+        if overlay == nil { isSnapResizing = false }
+        return
+    }
     if let overlay, !resizer.belongs(to: overlay) { return }
-    resizer.cancelResizeSession()
+    resizer.cancelResizeSession(hideOverlay: overlay == nil)
 }
 
 class SnapResizer: NSWindow {
@@ -1800,9 +1803,11 @@ class SnapResizer: NSWindow {
         resizeLayout?.materializedLayoutWindow === overlay
     }
 
-    func cancelResizeSession() {
+    func cancelResizeSession(hideOverlay: Bool) {
         guard resizeSession != nil else { return }
+        let overlay = resizeLayout?.materializedLayoutWindow
         finishResizeSession()
+        if hideOverlay { overlay?.hide() }
     }
 
     private func validResizeContext() -> (UserLayout, NSScreen)? {

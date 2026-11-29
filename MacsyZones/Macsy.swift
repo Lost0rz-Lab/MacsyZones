@@ -878,9 +878,18 @@ func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
             return
         }
         PlacedWindows.elements[windowId] = resolved
-        PlacedWindows.fitResults[windowId] = result == .cancelled ? .failed : result
-        if let actual = VerifiedSnap.frame(resolved) {
-            PlacedWindows.verifiedFrames[windowId] = actual
+        guard let actual = VerifiedSnap.frame(resolved) else {
+            PlacedWindows.fitResults[windowId] = .failed
+            PlacedWindows.verifiedFrames.removeValue(forKey: windowId)
+            return
+        }
+        PlacedWindows.verifiedFrames[windowId] = actual
+        if result == .exact && !SnapFitPolicy.matches(actual, goal) {
+            PlacedWindows.fitResults[windowId] = .failed
+        } else if result == .limited && !SnapFitPolicy.samePosition(actual.origin, goal.origin) {
+            PlacedWindows.fitResults[windowId] = .failed
+        } else {
+            PlacedWindows.fitResults[windowId] = result == .cancelled ? .failed : result
         }
     }
 }
