@@ -1785,7 +1785,6 @@ class SnapResizer: NSWindow {
     }
     
     override func mouseDown(with event: NSEvent) {
-        cancelPendingWindowSnaps()
         resizeTask?.cancel()
         draggedOnce = false
         isSnapResizing = true
@@ -1852,14 +1851,9 @@ class SnapResizer: NSWindow {
                       let screenNumber = PlacedWindows.screens[windowId],
                       let workspaceNumber = PlacedWindows.workspaces[windowId],
                       let screen = resolveScreen(screenNumber: screenNumber) else { continue }
-                prepareWindowSnap(windowId: windowId)
-                let target = config.getAXRect(on: screen)
-                resizeAndMoveWindow(element: element, newPosition: target.origin, newSize: target.size,
-                                    retries: 4) { result, element in
-                    finishWindowSnap(result, element: element, windowId: windowId,
-                                     screenNumber: screenNumber, workspaceNumber: workspaceNumber,
-                                     layoutName: layoutName, sectionNumber: number)
-                }
+                snapAssignedWindow(element: element, windowId: windowId, target: config.getAXRect(on: screen),
+                                   screenNumber: screenNumber, workspaceNumber: workspaceNumber,
+                                   layoutName: layoutName, sectionNumber: number)
             }
         }
     }
@@ -1930,19 +1924,11 @@ class SnapResizer: NSWindow {
 
                     debugLog("resizerTask: screenNumber: \(screenNumber), focusedScreenNumber: \(focusedScreenNumber ?? -1)")
                     
-                    if focusedScreenNumber != screenNumber {
-                        guard let screen = resolveScreen(screenNumber: screenNumber) else { continue }
-                        
-                        let sectionConfig = sectionWindow.sectionConfig.getUpdated(for: sectionWindow.window, on: focusedScreen)
-                        
-                        moveWindowToMatch(element: element,
-                                          targetWindow: sectionWindow.window,
-                                          targetScreen: screen,
-                                          sectionConfig: sectionConfig,
-                                          retries: 1)
-                    } else {
-                        moveWindowToMatch(element: element, targetWindow: sectionWindow.window, retries: 1)
-                    }
+                    guard let screen = resolveScreen(screenNumber: screenNumber) else { continue }
+                    let config = sectionWindow.sectionConfig.getUpdated(for: sectionWindow.window, on: focusedScreen)
+                    guard let target = SnapFitPolicy.usableTarget(config.getAXRect(on: screen), within: visibleAXRect(on: screen)) else { continue }
+                    PlacedWindows.fitResults[windowId] = .pending
+                    resizeAndMoveWindow(element: element, newPosition: target.origin, newSize: target.size, retries: 1)
                 }
             }
         }

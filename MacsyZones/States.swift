@@ -55,13 +55,17 @@ class PlacedWindows {
     static var layouts: [UInt32: String] = [:]
     static var workspaces: [UInt32: Int] = [:]
     static var screens: [UInt32: Int] = [:]
+    static var fitResults: [UInt32: SnapFitResult] = [:]
+    static var verifiedFrames: [UInt32: CGRect] = [:]
     
-    static func place(windowId: UInt32, screenNumber: Int, workspaceNumber: Int, layoutName: String, sectionNumber: Int, element: AXUIElement) {
+    static func place(windowId: UInt32, screenNumber: Int, workspaceNumber: Int, layoutName: String, sectionNumber: Int, element: AXUIElement, fit: SnapFitResult = .pending) {
         windows[windowId] = sectionNumber
         elements[windowId] = element
         layouts[windowId] = layoutName
         screens[windowId] = screenNumber
         workspaces[windowId] = workspaceNumber
+        fitResults[windowId] = fit
+        verifiedFrames.removeValue(forKey: windowId)
         
         donationReminder.count()
     }
@@ -72,10 +76,16 @@ class PlacedWindows {
         layouts.removeValue(forKey: windowId)
         screens.removeValue(forKey: windowId)
         workspaces.removeValue(forKey: windowId)
+        fitResults.removeValue(forKey: windowId)
+        verifiedFrames.removeValue(forKey: windowId)
         
         donationReminder.count()
     }
     
+    static func isVerifiedMember(windowId: UInt32) -> Bool {
+        fitResults[windowId] == .exact || fitResults[windowId] == .limited
+    }
+
     static func isPlaced(windowId: UInt32) -> Bool {
         return windows.keys.contains(windowId)
     }

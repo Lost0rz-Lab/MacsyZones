@@ -2,7 +2,7 @@
 import Foundation
 
 enum SnapFitResult: String {
-    case exact, limited, failed, cancelled
+    case pending, exact, limited, failed, cancelled
 }
 
 enum SnapFitPolicy {
@@ -13,6 +13,12 @@ enum SnapFitPolicy {
     static func valid(_ rect: CGRect) -> Bool {
         [rect.origin.x, rect.origin.y, rect.size.width, rect.size.height].allSatisfy { $0.isFinite }
             && rect.size.width > 0 && rect.size.height > 0
+    }
+
+    static func usableTarget(_ requested: CGRect, within visible: CGRect) -> CGRect? {
+        guard valid(requested), valid(visible) else { return nil }
+        let clipped = requested.intersection(visible)
+        return valid(clipped) ? clipped : nil
     }
 
     static func samePosition(_ a: CGPoint, _ b: CGPoint) -> Bool {

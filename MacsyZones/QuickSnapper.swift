@@ -43,13 +43,10 @@ func quickSnap(sectionNumber: Int, element: AXUIElement, windowId: UInt32) {
     if let section, let sectionWindow = section.window {
         guard let (screenNumber, workspaceNumber) = SpaceLayoutPreferences.getCurrentScreenAndSpace() else { return }
         
-        prepareWindowSnap(windowId: windowId)
-        let layoutName = userLayouts.currentLayoutName
-        moveWindowToMatch(element: element, targetWindow: sectionWindow) { result, element in
-            finishWindowSnap(result, element: element, windowId: windowId,
-                             screenNumber: screenNumber, workspaceNumber: workspaceNumber,
-                             layoutName: layoutName, sectionNumber: sectionNumber)
-        }
+        guard let screen = resolveScreen(screenNumber: screenNumber) else { return }
+        snapAssignedWindow(element: element, windowId: windowId, target: section.sectionConfig.getAXRect(on: screen),
+                           screenNumber: screenNumber, workspaceNumber: workspaceNumber,
+                           layoutName: userLayouts.currentLayoutName, sectionNumber: sectionNumber)
 
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
@@ -634,16 +631,7 @@ class QuickSnapper: ObservableObject {
                 guard let element = selectedWindow.element else { return }
                 guard let windowId = selectedWindow.windowId else { return }
                 
-                if !PlacedWindows.isPlaced(windowId: windowId) && !hasPendingWindowSnap(windowId: windowId) { return }
-                
-                guard let originalSize = OriginalWindowProperties.getWindowSize(for: windowId) else { return }
-                guard let originalPosition = OriginalWindowProperties.getWindowPosition(for: windowId) else { return }
-                
-                if PlacedWindows.isPlaced(windowId: windowId) { PlacedWindows.unplace(windowId: windowId) }
-                
-                resizeAndMoveWindow(element: element,
-                                    newPosition: originalPosition,
-                                    newSize: originalSize, retries: 4)
+                restoreAssignedWindow(element: element, windowId: windowId)
             }
             
             return noErr

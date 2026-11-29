@@ -150,11 +150,13 @@ class UserData {
 }
 
 class UserLayout {
-    var name: String
-    var layoutType: LayoutType
+    var name: String { didSet { geometryRevision = UUID() } }
+    var layoutType: LayoutType { didSet { geometryRevision = UUID() } }
+    private(set) var geometryRevision = UUID()
 
     var sectionConfigs: [Int:SectionConfig] {
         didSet {
+            geometryRevision = UUID()
             guard let layoutWindow = materializedLayoutWindow else { return }
 
             layoutWindow.sectionConfigs = sectionConfigs
@@ -182,7 +184,7 @@ class UserLayout {
         return layoutWindow
     }
 
-    var gridConfig: GridConfig?
+    var gridConfig: GridConfig? { didSet { geometryRevision = UUID() } }
     private var storedGridLayoutWindow: GridLayoutWindow?
 
     var materializedGridLayoutWindow: GridLayoutWindow? { storedGridLayoutWindow }
