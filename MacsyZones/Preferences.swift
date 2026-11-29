@@ -44,6 +44,16 @@ class SpaceLayoutPreferences: UserData {
         return name
     }
 
+    func reconcileLayoutReferences(oldName: String, renamedTo: String? = nil) {
+        let affected = spaces.filter { $0.value == oldName }.map { $0.key }
+        guard !affected.isEmpty else { return }
+        for key in affected {
+            if let renamedTo { spaces[key] = renamedTo }
+            else { spaces.removeValue(forKey: key) }
+        }
+        save()
+    }
+
     func setCurrent(layoutName: String) {
         guard let (screenNumber, spaceNumber) = SpaceLayoutPreferences.getCurrentScreenAndSpace() else {
             debugLog("Unable to get the current screen and space")

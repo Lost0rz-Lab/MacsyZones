@@ -626,6 +626,7 @@ class UserLayouts: UserData, ObservableObject {
 
             let oldName = currentLayoutName
             reconcileLayoutAssignments(layoutName: oldName, renamedTo: newName)
+            spaceLayoutPreferences.reconcileLayoutReferences(oldName: oldName, renamedTo: newName)
             layouts.removeValue(forKey: oldName)
 
             currentLayoutName = newName
@@ -644,6 +645,7 @@ class UserLayouts: UserData, ObservableObject {
             layout.materializedLayoutWindow?.closeAllWindows()
             
             reconcileLayoutAssignments(layoutName: currentLayoutName, deleted: true)
+            spaceLayoutPreferences.reconcileLayoutReferences(oldName: currentLayoutName)
             layouts.removeValue(forKey: currentLayoutName)
             
             let fallbackLayout = layouts.keys.first!

@@ -62,3 +62,6 @@ let userLayouts = FakeUserLayouts()
 var isFitting = false
 var isEditing = false
 func setIsFitting(_ value: Bool) { isFitting = value }
+
+// Test-only no-op: UI cancellation belongs to the AppKit resizer.
+func cancelLinkedResize(for overlay: LayoutWindow? = nil) {}

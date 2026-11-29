@@ -445,8 +445,6 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
     let isPlaced = PlacedWindows.isPlaced(windowId: windowId)
     if isPlaced, let owner = PlacedWindows.ownerPIDs[windowId],
        SnapWindowIdentity(element)?.pid != owner { return }
-    let originalSize = OriginalWindowProperties.getWindowSize(for: windowId)
-    
     if isPlaced &&
         (!appSettings.onlyFallbackToPreviousSizeWithUserEvent || (NSEvent.pressedMouseButtons & 0x1) != 0)
     {
@@ -455,31 +453,9 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
         if let startPosition {
             let distanceMoved = hypot(position.x - startPosition.x, position.y - startPosition.y)
             if distanceMoved > 10 {
-                if let identity = SnapWindowIdentity(element) { VerifiedSnap.cancel(identity) }
-                PlacedWindows.unplace(windowId: windowId)
-                OriginalWindowProperties.windowSizeMap.removeValue(forKey: windowId)
-                OriginalWindowProperties.windowPositionMap.removeValue(forKey: windowId)
-                
-                if appSettings.fallbackToPreviousSize {
-                    if let originalSize,
-                       case let (currentSize?, currentPosition?) = getWindowSizeAndPosition(from: windowId)
-                    {
-                        let mouseLocation = NSEvent.mouseLocation
-                        let relativeX = (mouseLocation.x - currentPosition.x) / max(currentSize.width, 1)
-
-                        let widthDifference = currentSize.width - originalSize.width
-                        if widthDifference != 0 {
-                            let newXPosition = mouseLocation.x - (originalSize.width * relativeX)
-                            
-                            resizeAndMoveWindow(element: element,
-                                                newPosition: CGPoint(x: newXPosition, y: currentPosition.y),
-                                                newSize: originalSize)
-                        }
-                    } else if let originalSize {
-                        resizeWindow(element: element, newSize: originalSize)
-                        debugLog("Window resized to original size!")
-                    }
-                }
+                detachAssignedWindowAfterMove(element: element, windowId: windowId,
+                                              restoreSize: appSettings.fallbackToPreviousSize,
+                                              mouseX: leftDown ? NSEvent.mouseLocation.x : nil)
             } else {
                 return
             }
@@ -925,6 +901,37 @@ func assignedWindowElement(windowId: UInt32) -> AXUIElement? {
     guard let fresh = identity.refresh() else { return nil }
     PlacedWindows.elements[windowId] = fresh
     return fresh
+}
+
+// Detach membership immediately, but keep recovery if the best-effort
+// size restore does not actually succeed. Never issue delayed drag writes.
+func detachAssignedWindowAfterMove(element: AXUIElement, windowId: UInt32,
+                                  restoreSize: Bool, mouseX: CGFloat?) {
+    guard let identity = SnapWindowIdentity(element), identity.windowId == windowId,
+          PlacedWindows.ownerPIDs[windowId] == identity.pid else { return }
+    VerifiedSnap.cancel(identity)
+    PlacedWindows.detachMembership(windowId: windowId)
+    PlacedWindows.fitResults[windowId] = .failed
+    PlacedWindows.verifiedFrames.removeValue(forKey: windowId)
+    guard restoreSize else {
+        forgetAssignedWindow(pid: identity.pid, windowId: windowId)
+        return
+    }
+    guard let originalSize = OriginalWindowProperties.getWindowSize(for: windowId),
+          let current = VerifiedSnap.frame(element) else { return }
+    if !SnapFitPolicy.sameSize(current.size, originalSize) {
+        var origin = current.origin
+        if let mouseX, mouseX.isFinite {
+            let fraction = min(max((mouseX - current.minX) / max(current.width, 1), 0), 1)
+            origin.x = mouseX - originalSize.width * fraction
+        }
+        let target = CGRect(origin: origin, size: originalSize)
+        guard SnapFitPolicy.valid(target) else { return }
+        VerifiedSnap.immediate(element: element, target: target)
+    }
+    if let actual = VerifiedSnap.frame(element), SnapFitPolicy.sameSize(actual.size, originalSize) {
+        forgetAssignedWindow(pid: identity.pid, windowId: windowId)
+    }
 }
 
 func restoreAssignedWindow(element: AXUIElement, windowId: UInt32) {

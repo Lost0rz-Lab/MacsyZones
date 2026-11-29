@@ -1048,8 +1048,14 @@ struct GridEditorView: View {
 
                 Button(action: {
                     let newConfig = GridConfig(rows: gridRows, columns: gridColumns)
-                    layouts.currentLayout.gridConfig = newConfig
-                    layouts.currentLayout.gridLayoutWindow?.gridConfig = newConfig
+                    let layout = layouts.currentLayout
+                    guard layout.layoutType == .grid else { return }
+                    if layout.gridConfig?.rows != newConfig.rows || layout.gridConfig?.columns != newConfig.columns {
+                        // Grid selections have no independent region identity yet.
+                        reconcileLayoutAssignments(layoutName: layout.name, deleted: true)
+                    }
+                    layout.gridConfig = newConfig
+                    layout.gridLayoutWindow?.gridConfig = newConfig
                     layouts.currentLayout.gridLayoutWindow?.updateView()
                     layouts.save()
                     page = "main"
