@@ -220,6 +220,7 @@ struct Main: View {
         return NSLocalizedString(levels[index], comment: "Shake sensitivity")
     }
     
+    @State private var appLanguage = AppLanguage.current()
     @State private var startAtLogin = false
     
     
@@ -281,6 +282,31 @@ struct Main: View {
                 }
             }
             .padding(.bottom, 10)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Picker("Language", selection: Binding(
+                    get: { appLanguage },
+                    set: { language in
+                        guard language != appLanguage else { return }
+                        language.save()
+                        appLanguage = language
+                    }
+                )) {
+                    Text("Follow System").tag(AppLanguage.system)
+                    Text(verbatim: "简体中文").tag(AppLanguage.simplifiedChinese)
+                    Text(verbatim: "English").tag(AppLanguage.english)
+                }
+                .pickerStyle(MenuPickerStyle())
+                .accessibilityIdentifier("app-language-picker")
+                Text("Language changes take effect after quitting and reopening MacsyZones.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .onAppear { appLanguage = AppLanguage.current() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Divider()
 
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
