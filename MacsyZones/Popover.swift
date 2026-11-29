@@ -311,7 +311,8 @@ struct Main: View {
                         .labelsHidden()
                         .pickerStyle(MenuPickerStyle())
                         .onAppear {
-                            if let preferedLayout = spaceLayoutPreferences.getCurrent() {
+                            if appSettings.selectPerDesktopLayout,
+                               let preferedLayout = spaceLayoutPreferences.getCurrent() {
                                 layouts.currentLayoutName = preferedLayout
                             }
                         }

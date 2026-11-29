@@ -168,6 +168,7 @@ class SpaceLayoutPreferences: UserData {
     }
     
     func switchToCurrent() {
+        guard appSettings.selectPerDesktopLayout else { return }
         if let layoutName = self.getCurrent() {
             userLayouts.currentLayoutName = layoutName
             
@@ -207,6 +208,7 @@ class SpaceLayoutPreferences: UserData {
             using: { _ in
                 cancelLinkedResize()
                 invalidateAssignmentsForScreenChange()
+                stopEditing()
                 setIsFitting(false)
                 userLayouts.hideAllSectionWindows()
                 if #available(macOS 12.0, *) { quickSnapper.close() }

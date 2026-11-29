@@ -330,22 +330,7 @@ class UserLayout {
     }
 
     func hideAllWindows() {
-        if let layoutWindow = materializedLayoutWindow {
-            cancelLinkedResize(for: layoutWindow)
-            layoutWindow.isShown = false
-
-            for sectionWindow in layoutWindow.sectionWindows {
-                sectionWindow.isHovered = false
-                sectionWindow.window.orderOut(nil)
-                sectionWindow.editorWindow.orderOut(nil)
-            }
-
-            layoutWindow.window.orderOut(nil)
-
-            for sectionResizer in layoutWindow.sectionResizers {
-                sectionResizer.orderOut(nil)
-            }
-        }
+        materializedLayoutWindow?.hideImmediately()
 
         materializedGridLayoutWindow?.hide()
     }
@@ -538,6 +523,7 @@ class UserLayouts: UserData, ObservableObject {
             guard oldValue != currentLayoutName else { return }
             cancelLinkedResize()
             if isEditing { stopEditing() }
+            layouts[oldValue]?.hideAllWindows()
         }
     }
     
@@ -685,14 +671,7 @@ class UserLayouts: UserData, ObservableObject {
     
     func hideAllSectionWindows() {
         cancelLinkedResize()
-        for layout in layouts.values {
-            layout.materializedLayoutWindow?.isShown = false
-
-            for sectionWindow in layout.materializedLayoutWindow?.sectionWindows ?? [] {
-                sectionWindow.window.orderOut(nil)
-            }
-            layout.materializedGridLayoutWindow?.hide()
-        }
+        for layout in layouts.values { layout.hideAllWindows() }
     }
     
     @discardableResult

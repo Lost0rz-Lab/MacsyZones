@@ -40,6 +40,16 @@ final class LayoutWindow {
         showCalls += 1; isShown = true
     }
     func hide() { hideCalls += 1; isShown = false }
+    func hideImmediately() {
+        isShown = false
+        for section in sectionWindows {
+            section.isHovered = false
+            section.window.orderOut(nil)
+            section.editorWindow.orderOut(nil)
+        }
+        window.orderOut(nil)
+        for control in sectionResizers { control.orderOut(nil) }
+    }
     func startEditing() { startEditingCalls += 1 }
     func stopEditing() { stopEditingCalls += 1 }
 }

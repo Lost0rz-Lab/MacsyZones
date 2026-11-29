@@ -972,7 +972,7 @@ class LayoutWindow: ObservableObject {
         
         for i in 0..<sectionConfigs.count {
             let sectionConfig = sectionConfigs[i]
-            let sectionWindow = SectionWindow(number: sectionConfig.number!, layoutWindow: self, sectionConfig: sectionConfig, onDelete: { [weak self] section in self?.onSectionDelete(section) })
+            let sectionWindow = SectionWindow(number: sectionConfig.number!, layoutWindow: self, sectionConfig: sectionConfig, onDelete: { [weak self] section in self?.onSectionDelete(unowned: section) })
             
             self.sectionConfigs[sectionConfig.number!] = sectionConfig
             sectionWindows.append(sectionWindow)
@@ -1164,7 +1164,13 @@ class LayoutWindow: ObservableObject {
         debugLog("LayoutWindow.handleMouseMoved(): currentLayout: \(userLayouts.currentLayout.name)")
         
         let mouseLocation = NSEvent.mouseLocation
-        let resizerRectsWithInfo = calculateSnapResizerRectsWithInfo()
+        guard let screen = getFocusedScreen(), screen.frame.contains(mouseLocation) else {
+            if !isShown { hideImmediately() }
+            return
+        }
+        // Hidden overlays can retain frames from another display. Derive
+        // hover geometry from committed normalized zones on this display.
+        let resizerRectsWithInfo = calculateSnapResizerRectsWithInfo(on: screen)
 
         debugLog("resizerRectsWithInfo: \(resizerRectsWithInfo.map { rectKey($0.rect) })")
 
@@ -1281,7 +1287,7 @@ class LayoutWindow: ObservableObject {
         return false
     }
 
-    func calculateSnapResizerRectsWithInfo() -> [(rect: NSRect, relatedSections: [RelatedSection], mode: SnapResizerMode)] {
+    func calculateSnapResizerRectsWithInfo(on screen: NSScreen) -> [(rect: NSRect, relatedSections: [RelatedSection], mode: SnapResizerMode)] {
         var result: [(rect: NSRect, relatedSections: [RelatedSection], mode: SnapResizerMode)] = []
         let verticalButtonWidth: CGFloat = 8
         let verticalButtonHeight: CGFloat = 50
@@ -1289,9 +1295,11 @@ class LayoutWindow: ObservableObject {
         let horizontalButtonHeight: CGFloat = 8
         
         for sectionWindow in sectionWindows {
-            let sectionFrame = sectionWindow.window.frame
+            let sectionFrame = (SnapFitPolicy.usableTarget(sectionWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
+            guard SnapFitPolicy.valid(sectionFrame) else { continue }
             for otherSectionWindow in sectionWindows where otherSectionWindow !== sectionWindow {
-                let otherSectionFrame = otherSectionWindow.window.frame
+                let otherSectionFrame = (SnapFitPolicy.usableTarget(otherSectionWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
+                guard SnapFitPolicy.valid(otherSectionFrame) else { continue }
                 let sectionRight = sectionFrame.maxX
                 let sectionTop = sectionFrame.minY
                 let sectionBottom = sectionFrame.maxY
@@ -1310,7 +1318,8 @@ class LayoutWindow: ObservableObject {
                     let xGapToButton: CGFloat = xGap / 2
                     var relatedSections: [RelatedSection] = []
                     for possibleRelatedWindow in sectionWindows {
-                        let possibleFrame = possibleRelatedWindow.window.frame
+                        let possibleFrame = (SnapFitPolicy.usableTarget(possibleRelatedWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
+                        guard SnapFitPolicy.valid(possibleFrame) else { continue }
                         if abs(sectionRight - possibleFrame.minX) <= appSettings.snapResizeThreshold ||
                             abs(otherLeft - possibleFrame.maxX) <= appSettings.snapResizeThreshold {
                             relatedSections.append(.init(sectionWindow: possibleRelatedWindow,
@@ -1323,7 +1332,7 @@ class LayoutWindow: ObservableObject {
                 }
             }
             for otherSectionWindow in sectionWindows where otherSectionWindow !== sectionWindow {
-                let otherSectionFrame = otherSectionWindow.window.frame
+                let otherSectionFrame = (SnapFitPolicy.usableTarget(otherSectionWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
                 let sectionLeft = sectionFrame.minX
                 let sectionRight = sectionFrame.maxX
                 let sectionBottom = sectionFrame.minY
@@ -1342,7 +1351,8 @@ class LayoutWindow: ObservableObject {
                     let yGapToButton: CGFloat = yGap / 2
                     var relatedSections: [RelatedSection] = []
                     for possibleRelatedWindow in sectionWindows {
-                        let possibleFrame = possibleRelatedWindow.window.frame
+                        let possibleFrame = (SnapFitPolicy.usableTarget(possibleRelatedWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
+                        guard SnapFitPolicy.valid(possibleFrame) else { continue }
                         if abs(sectionBottom - possibleFrame.maxY) <= appSettings.snapResizeThreshold ||
                            abs(otherTop - possibleFrame.minY) <= appSettings.snapResizeThreshold
                         {
@@ -1386,7 +1396,7 @@ class LayoutWindow: ObservableObject {
         let number = nextNumber
         var newSectionConfig = SectionConfig.defaultSection
         newSectionConfig.number = number
-        let sectionWindow = SectionWindow(number: number, layoutWindow: self, sectionConfig: newSectionConfig, onDelete: { [weak self] section in self?.onSectionDelete(section) })
+        let sectionWindow = SectionWindow(number: number, layoutWindow: self, sectionConfig: newSectionConfig, onDelete: { [weak self] section in self?.onSectionDelete(unowned: section) })
         sectionWindows.append(sectionWindow)
         
         sectionWindow.editorWindow.orderFront(nil)
@@ -1619,6 +1629,25 @@ class LayoutWindow: ObservableObject {
                 }
             }
         }
+    }
+
+    // Synchronous hard hide for selection/topology changes. Unlike the
+    // animated hide, this also invalidates every tracked hover control.
+    func hideImmediately() {
+        cancelLinkedResize(for: self)
+        visibilityRevision = UUID()
+        isShown = false
+        let controls = sectionResizers + Array(activeSnapResizers.values)
+        sectionResizers.removeAll()
+        activeSnapResizers.removeAll()
+        for control in controls { control.retire() }
+        for section in sectionWindows {
+            section.isHovered = false
+            section.window.orderOut(nil)
+            section.editorWindow.orderOut(nil)
+        }
+        window.orderOut(nil)
+        editorBarWindow.orderOut(nil)
     }
 
     func hide() {
