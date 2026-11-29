@@ -34,3 +34,6 @@ Live assignments use NSScreenNumber/CGDirectDisplayID, not a mutable array index
 
 ## Layout references and recovery follow-up (R3a)
 Rename/delete migrate every saved desktop reference. Changed grid geometry detaches old unkeyed selections but retains recovery. Drag-detach uses immediate size restoration without delayed writes; failed or unconfirmed restores retain the snapshot. Added topology, failed detach and successful detach assignment scenarios, and a no-op collaborator for the extracted lazy lifecycle test. Full GUI and macOS validation pending.
+
+## Interaction follow-up (R3b)
+Zone overlay hide completions are fenced by visibility generation; hover work is tied to the originating layout object/revision and cursor push/pop is balanced per view. Hover resizer eligibility requires a matching display and Space plus measured frame intersection. Hover discovery is suspended during an active resize. Real AppKit animation and cursor tests remain required.

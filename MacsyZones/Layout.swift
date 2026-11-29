@@ -904,6 +904,7 @@ class LayoutWindow: ObservableObject {
     }
     
     var isShown = false
+    private var visibilityRevision = UUID()
 
     init(name: String, sectionConfigs: [SectionConfig]) {
         self.name = name
@@ -1139,7 +1140,7 @@ class LayoutWindow: ObservableObject {
     func handleMouseMoved(event: NSEvent) {
         guard appSettings.showSnapResizersOnHover,
               appSettings.snapResize,
-              !isFitting, !isEditing,
+              !isFitting, !isEditing, !isSnapResizing,
               userLayouts.currentLayout.materializedLayoutWindow === self
         else { return }
 
@@ -1200,6 +1201,8 @@ class LayoutWindow: ObservableObject {
     }
 
     func hasVisibleSnappedWindow(in relatedSections: [RelatedSection]) -> Bool {
+        guard let screen = getFocusedScreen(), let screenNumber = getScreenNumber(screen: screen),
+              let space = SpaceLayoutPreferences.getSpaceNumber(on: screen) else { return false }
         let onScreenWindowIDs: Set<UInt32> = {
             guard let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
                 return []
@@ -1219,10 +1222,15 @@ class LayoutWindow: ObservableObject {
 
         for (windowId, sectionNumber) in PlacedWindows.windows {
             guard sectionNumbers.contains(sectionNumber), PlacedWindows.canLinkedResize(windowId: windowId) else { continue }
-            guard PlacedWindows.layouts[windowId] == name else { continue }
-            guard onScreenWindowIDs.contains(windowId) else { continue }
+            guard PlacedWindows.layouts[windowId] == name,
+                  PlacedWindows.screens[windowId] == screenNumber,
+                  PlacedWindows.workspaces[windowId] == space,
+                  onScreenWindowIDs.contains(windowId),
+                  let element = assignedWindowElement(windowId: windowId),
+                  let geometry = getElementSizeAndPosition(element: element),
+                  SnapFitPolicy.usableTarget(CGRect(origin: geometry.position, size: geometry.size), within: visibleAXRect(on: screen)) != nil else { continue }
 
-            if let element = PlacedWindows.elements[windowId] {
+            do {
                 var minimizedValue: AnyObject?
                 if AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minimizedValue) == .success,
                    let isMinimized = minimizedValue as? Bool, isMinimized {
@@ -1432,6 +1440,7 @@ class LayoutWindow: ObservableObject {
     
     func show(showLayouts: Bool = true, showSnapResizers: Bool = false, showSwitcher: Bool = true) {
         let wasShwon = isShown
+        visibilityRevision = UUID()
         isShown = true
 
         if appSettings.enableLayoutSwitcher && showLayouts && showSwitcher,
@@ -1606,6 +1615,8 @@ class LayoutWindow: ObservableObject {
 
     func hide() {
         cancelLinkedResize(for: self)
+        let revision = UUID()
+        visibilityRevision = revision
         isShown = false
         layoutSwitcherPanel.hide()
         
@@ -1613,7 +1624,8 @@ class LayoutWindow: ObservableObject {
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.35
                 sectionResizer.animator().alphaValue = 0
-            }, completionHandler: {
+            }, completionHandler: { [weak self] in
+                guard let self, self.visibilityRevision == revision, !self.isShown else { return }
                 sectionResizer.orderOut(nil)
             })
         }
@@ -1623,7 +1635,8 @@ class LayoutWindow: ObservableObject {
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.35
                 sectionWindow.window.animator().alphaValue = 0
-            }, completionHandler: {
+            }, completionHandler: { [weak self] in
+                guard let self, self.visibilityRevision == revision, !self.isShown else { return }
                 sectionWindow.window.orderOut(nil)
                 sectionWindow.editorWindow.orderOut(nil)
             })
@@ -1632,7 +1645,8 @@ class LayoutWindow: ObservableObject {
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.35
             window.animator().alphaValue = 0
-        }, completionHandler: {
+        }, completionHandler: { [weak self] in
+            guard let self, self.visibilityRevision == revision, !self.isShown else { return }
             self.window.orderOut(nil)
         })
         
@@ -1641,6 +1655,7 @@ class LayoutWindow: ObservableObject {
     
     func startEditing() {
         cancelLinkedResize(for: self)
+        visibilityRevision = UUID()
         isEditing = true
         
         sectionWindows.sort {
@@ -2012,11 +2027,29 @@ struct SnapResizerView: View {
     var relatedSections: [RelatedSection] = []
     var isMouseOverResizer = false
     var mode: SnapResizerMode = .vertical
-    
-    @State private var isHovering = false
+
+    @State private var hoverToken: UUID?
     @State private var hoverWorkItem: DispatchWorkItem?
+    @State private var cursorPushed = false
+    @State private var previewShown = false
     let hoverDelay: TimeInterval = 0.3
-    
+
+    private func endHover(hidePreview: Bool) {
+        hoverToken = nil
+        hoverWorkItem?.cancel()
+        hoverWorkItem = nil
+        if cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
+        if previewShown && hidePreview && !isSnapResizing,
+           let overlay = relatedSections.first?.sectionWindow.layoutWindow,
+           userLayouts.currentLayout.materializedLayoutWindow === overlay {
+            overlay.hide()
+        }
+        previewShown = false
+    }
+
     var body: some View {
         GeometryReader { geometry in
             Rectangle().fill(Color.white.opacity(0.2))
@@ -2026,41 +2059,31 @@ struct SnapResizerView: View {
                 .contentShape(.rect)
                 .onHover { hovering in
                     guard isMouseOverResizer else { return }
-                    
-                    if hovering {
-                        isHovering = true
-                        
-                        let workItem = DispatchWorkItem {
-                            if isHovering {
-                                if mode == .vertical {
-                                    NSCursor.resizeLeftRight.push()
-                                } else {
-                                    NSCursor.resizeUpDown.push()
-                                }
-                                if !isSnapResizing {
-                                    userLayouts.currentLayout.layoutWindow.show(showSwitcher: false)
-                                    
-                                    for sectionWindow in (userLayouts.currentLayout.layoutWindow.sectionWindows.filter { sectionWindow in
-                                        !relatedSections.contains(where: { $0.sectionWindow === sectionWindow })
-                                    }) {
-                                        sectionWindow.window.orderOut(nil)
-                                    }
-                                }
-                            }
-                        }
-                        
-                        hoverWorkItem?.cancel()
-                        hoverWorkItem = workItem
-                        DispatchQueue.main.asyncAfter(deadline: .now() + hoverDelay, execute: workItem)
-                    } else {
-                        isHovering = false
-                        hoverWorkItem?.cancel()
-                        NSCursor.pop()
-                        if !isSnapResizing {
-                            userLayouts.currentLayout.layoutWindow.hide()
+                    endHover(hidePreview: !hovering)
+                    guard hovering, let overlay = relatedSections.first?.sectionWindow.layoutWindow,
+                          userLayouts.currentLayout.materializedLayoutWindow === overlay else { return }
+                    let layout = userLayouts.currentLayout
+                    let revision = layout.geometryRevision
+                    let token = UUID()
+                    hoverToken = token
+                    let work = DispatchWorkItem {
+                        guard hoverToken == token, !isSnapResizing, !isEditing,
+                              userLayouts.currentLayout === layout,
+                              layout.geometryRevision == revision,
+                              layout.materializedLayoutWindow === overlay else { return }
+                        if mode == .vertical { NSCursor.resizeLeftRight.push() }
+                        else { NSCursor.resizeUpDown.push() }
+                        cursorPushed = true
+                        overlay.show(showSwitcher: false)
+                        previewShown = true
+                        for section in overlay.sectionWindows where !relatedSections.contains(where: { $0.sectionWindow === section }) {
+                            section.window.orderOut(nil)
                         }
                     }
+                    hoverWorkItem = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + hoverDelay, execute: work)
                 }
+                .onDisappear { endHover(hidePreview: false) }
         }
     }
 }
