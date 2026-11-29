@@ -265,6 +265,7 @@ class UserLayout {
 
     func hideAllWindows() {
         if let layoutWindow = materializedLayoutWindow {
+            cancelLinkedResize(for: layoutWindow)
             layoutWindow.isShown = false
 
             for sectionWindow in layoutWindow.sectionWindows {
@@ -466,7 +467,9 @@ class UserLayouts: UserData, ObservableObject {
         splitScreenLayout
     }
     
-    @Published var currentLayoutName: String = "Split Screen"
+    @Published var currentLayoutName: String = "Split Screen" {
+        didSet { if oldValue != currentLayoutName { cancelLinkedResize() } }
+    }
     
     var currentLayout: UserLayout {
         layouts[currentLayoutName] ?? defaultLayout
@@ -565,6 +568,7 @@ class UserLayouts: UserData, ObservableObject {
     }
     
     func hideAllSectionWindows() {
+        cancelLinkedResize()
         for layout in layouts.values {
             layout.materializedLayoutWindow?.isShown = false
 

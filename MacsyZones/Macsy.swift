@@ -1011,6 +1011,16 @@ func reconcileAssignedGeometry(element: AXUIElement) {
     PlacedWindows.verifiedFrames[identity.windowId] = actual
 }
 
+// Display topology changes may move windows independently of MacsyZones.
+func invalidateAssignmentsForScreenChange() {
+    for (id, pid) in Array(PlacedWindows.ownerPIDs) {
+        VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: id))
+        PlacedWindows.fitResults[id] = .failed
+        PlacedWindows.verifiedFrames.removeValue(forKey: id)
+        PlacedWindows.detachMembership(windowId: id)
+    }
+}
+
 func forgetAssignedWindow(pid: pid_t, windowId: UInt32) {
     VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: windowId))
     guard PlacedWindows.ownerPIDs[windowId] == pid else { return }

@@ -16,6 +16,8 @@ import Cocoa
 struct ScreenSpacePair: Hashable, Codable {
     let screen: Int
     let space: Int
+    // Old index-based keys remain stored but cannot establish display identity.
+    var displayUUID: String? = nil
 }
 
 class SpaceLayoutPreferences: UserData {
@@ -27,21 +29,18 @@ class SpaceLayoutPreferences: UserData {
     }
 
     func set(screenNumber: Int, spaceNumber: Int, layoutName: String) {
-        spaces[ScreenSpacePair(screen: screenNumber, space: spaceNumber)] = layoutName
+        guard let uuid = displayUUID(for: screenNumber) else { return }
+        let matching = spaces.keys.filter { $0.displayUUID == uuid && $0.space == spaceNumber }
+        for key in matching { spaces.removeValue(forKey: key) }
+        spaces[ScreenSpacePair(screen: screenNumber, space: spaceNumber, displayUUID: uuid)] = layoutName
         save()
     }
 
     func get(screenNumber: Int, spaceNumber: Int) -> String? {
-        let name = spaces[ScreenSpacePair(screen: screenNumber, space: spaceNumber)]
-        
-        if name == nil {
-            return nil
-        }
-        
-        if !userLayouts.layouts.keys.contains(name!) {
-            return userLayouts.layouts.values.first?.name
-        }
-        
+        guard let uuid = displayUUID(for: screenNumber) else { return nil }
+        let matches = spaces.filter { $0.key.displayUUID == uuid && $0.key.space == spaceNumber }
+        guard matches.count == 1, let name = matches.first?.value,
+              userLayouts.layouts[name] != nil else { return nil }
         return name
     }
 
@@ -71,7 +70,7 @@ class SpaceLayoutPreferences: UserData {
         let screenIndex = getScreenNumber(screen: focusedScreen)
 
         guard let screenIndex else { return nil }
-        guard let spaceNumber = getCurrentSpaceNumber() else { return nil }
+        guard let spaceNumber = getSpaceNumber(on: focusedScreen) else { return nil }
 
         debugLog("getCurrentScreenAndSpace(): screenIndex: \(screenIndex), spaceNumber: \(spaceNumber)")
 
@@ -79,39 +78,35 @@ class SpaceLayoutPreferences: UserData {
     }
 
     static func getCurrentSpaceNumber() -> Int? {
-        let connection = CGSMainConnectionID()
-        let activeSpaceID = CGSGetActiveSpace(connection)
+        guard let screen = getFocusedScreen() else { return nil }
+        return getSpaceNumber(on: screen)
+    }
 
-        guard let managedSpaces = CGSCopyManagedDisplaySpaces(connection)?.takeRetainedValue() as? [[String: Any]] else {
+    static func getSpaceNumber(on screen: NSScreen) -> Int? {
+        let connection = CGSMainConnectionID()
+        guard let managed = CGSCopyManagedDisplaySpaces(connection)?.takeRetainedValue() as? [[String: Any]] else { return nil }
+        if !NSScreen.screensHaveSeparateSpaces {
+            let activeID = CGSGetActiveSpace(connection)
+            for display in managed {
+                if let spaces = display["Spaces"] as? [[String: Any]],
+                   let index = spaces.firstIndex(where: { ($0["ManagedSpaceID"] as? UInt64) == activeID }) {
+                    return index + 1
+                }
+            }
             return nil
         }
-
-        for display in managedSpaces {
-            if let spaces = display["Spaces"] as? [[String: Any]] {
-                for (index, space) in spaces.enumerated() {
-                    if let spaceID = space["ManagedSpaceID"] as? UInt64,
-                    spaceID == activeSpaceID {
-                        return index + 1
-                    }
-                }
-            }
-
-            if let currentSpaces = display["Current Space"] as? [String: Any],
-            let spaceID = currentSpaces["ManagedSpaceID"] as? UInt64,
-            spaceID == activeSpaceID {
-
-                if let spaces = display["Spaces"] as? [[String: Any]] {
-                    for (index, space) in spaces.enumerated() {
-                        if let sid = space["ManagedSpaceID"] as? UInt64,
-                        sid == activeSpaceID {
-                            return index + 1
-                        }
-                    }
-                }
-            }
+        guard let number = getScreenNumber(screen: screen), let uuid = displayUUID(for: number) else { return nil }
+        let candidates = managed.filter { display in
+            guard let identifier = display["Display Identifier"] as? String else { return false }
+            return identifier.caseInsensitiveCompare(uuid) == .orderedSame
+                || (identifier == "Main" && UInt32(exactly: number) == CGMainDisplayID())
         }
-
-        return nil
+        guard candidates.count == 1, let display = candidates.first,
+              let current = display["Current Space"] as? [String: Any],
+              let activeID = current["ManagedSpaceID"] as? UInt64,
+              let spaces = display["Spaces"] as? [[String: Any]],
+              let index = spaces.firstIndex(where: { ($0["ManagedSpaceID"] as? UInt64) == activeID }) else { return nil }
+        return index + 1
     }
 
     override func save() {
@@ -155,8 +150,9 @@ class SpaceLayoutPreferences: UserData {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil,
-            queue: nil,
+            queue: .main,
             using: { notification in
+                cancelLinkedResize()
                 stopEditing()
                 setIsFitting(false)
                 userLayouts.hideAllSectionWindows()
@@ -171,8 +167,12 @@ class SpaceLayoutPreferences: UserData {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
-            queue: nil,
+            queue: .main,
             using: { _ in
+                cancelLinkedResize()
+                invalidateAssignmentsForScreenChange()
+                setIsFitting(false)
+                userLayouts.hideAllSectionWindows()
                 if #available(macOS 12.0, *) { quickSnapper.close() }
                 if !appSettings.selectPerDesktopLayout { return }
                 

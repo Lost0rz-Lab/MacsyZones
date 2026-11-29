@@ -1605,6 +1605,7 @@ class LayoutWindow: ObservableObject {
     }
 
     func hide() {
+        cancelLinkedResize(for: self)
         isShown = false
         layoutSwitcherPanel.hide()
         
@@ -1639,6 +1640,7 @@ class LayoutWindow: ObservableObject {
     }
     
     func startEditing() {
+        cancelLinkedResize(for: self)
         isEditing = true
         
         sectionWindows.sort {
@@ -1716,6 +1718,7 @@ class LayoutWindow: ObservableObject {
     }
     
     func closeAllWindows() {
+        cancelLinkedResize(for: self)
         for sectionWindow in sectionWindows {
             sectionWindow.window.close()
             sectionWindow.editorWindow.close()
@@ -1750,6 +1753,14 @@ enum SnapResizerMode {
     case horizontal
 }
 
+private weak var activeLinkedResizer: SnapResizer?
+
+func cancelLinkedResize(for overlay: LayoutWindow? = nil) {
+    guard let resizer = activeLinkedResizer else { return }
+    if let overlay, !resizer.belongs(to: overlay) { return }
+    resizer.cancelResizeSession()
+}
+
 class SnapResizer: NSWindow {
     var relatedSections: [RelatedSection] = []
     var mode: SnapResizerMode = .vertical
@@ -1768,6 +1779,16 @@ class SnapResizer: NSWindow {
     private var resizeVisibleFrame: CGRect?
     private var resizeScreenFrame: CGRect?
     private var liveResizedIDs: Set<UInt32> = []
+    private var resizeSpaceNumber: Int?
+
+    func belongs(to overlay: LayoutWindow) -> Bool {
+        resizeLayout?.materializedLayoutWindow === overlay
+    }
+
+    func cancelResizeSession() {
+        guard resizeSession != nil else { return }
+        finishResizeSession()
+    }
 
     private func validResizeContext() -> (UserLayout, NSScreen)? {
         guard let layout = resizeLayout, let revision = resizeRevision,
@@ -1776,6 +1797,8 @@ class SnapResizer: NSWindow {
               userLayouts.layouts[layout.name] === layout,
               userLayouts.currentLayout === layout, layout.geometryRevision == revision,
               let screen = resolveScreen(screenNumber: number),
+              let space = resizeSpaceNumber, SpaceLayoutPreferences.getSpaceNumber(on: screen) == space,
+              activeLinkedResizer === self,
               SnapFitPolicy.matches(screen.visibleFrame, visible),
               SnapFitPolicy.matches(screen.frame, full) else { return nil }
         return (layout, screen)
@@ -1797,7 +1820,11 @@ class SnapResizer: NSWindow {
         resizeScreenNumber = nil
         resizeVisibleFrame = nil
         resizeScreenFrame = nil
-        isSnapResizing = false
+        resizeSpaceNumber = nil
+        if activeLinkedResizer === self {
+            activeLinkedResizer = nil
+            isSnapResizing = false
+        }
     }
     
     var isMouseOverResizer = false
@@ -1829,6 +1856,7 @@ class SnapResizer: NSWindow {
     }
     
     override func mouseDown(with event: NSEvent) {
+        cancelLinkedResize()
         finishResizeSession()
         draggedOnce = false
         let layout = userLayouts.currentLayout
@@ -1837,13 +1865,16 @@ class SnapResizer: NSWindow {
               !relatedSections.isEmpty,
               relatedSections.allSatisfy({ $0.sectionWindow.layoutWindow === overlay && layout.sectionConfigs[$0.sectionWindow.number] != nil }),
               let screen = getFocusedScreen(), let number = getScreenNumber(screen: screen),
+              let space = SpaceLayoutPreferences.getSpaceNumber(on: screen),
               self.screen == screen else { return }
         resizeLayout = layout
         resizeRevision = layout.geometryRevision
         resizeScreenNumber = number
         resizeVisibleFrame = screen.visibleFrame
         resizeScreenFrame = screen.frame
+        resizeSpaceNumber = space
         resizeSession = UUID()
+        activeLinkedResizer = self
         isSnapResizing = true
         
         for sectionResizer in overlay.sectionResizers
@@ -1871,8 +1902,11 @@ class SnapResizer: NSWindow {
         guard resizeSession != nil else { return }
         resizeTask?.cancel()
         resizeTask = nil
-        defer { finishResizeSession() }
-        resizeLayout?.materializedLayoutWindow?.hide()
+        let overlay = resizeLayout?.materializedLayoutWindow
+        defer {
+            finishResizeSession()
+            overlay?.hide()
+        }
         guard draggedOnce, let (layout, screen) = validResizeContext() else { return }
 
         // Compute every new zone from the same captured display before
@@ -1911,8 +1945,9 @@ class SnapResizer: NSWindow {
     override func mouseDragged(with event: NSEvent) {
         guard let session = resizeSession else { return }
         guard let (layout, screen) = validResizeContext() else {
-            resizeLayout?.materializedLayoutWindow?.hide()
+            let overlay = resizeLayout?.materializedLayoutWindow
             finishResizeSession()
+            overlay?.hide()
             return
         }
         let horizontalAxis = mode == .vertical
