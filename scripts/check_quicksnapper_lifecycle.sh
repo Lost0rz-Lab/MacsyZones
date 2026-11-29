@@ -13,7 +13,7 @@ swiftc -parse "$source_file"
   cat "$repo_root/scripts/quicksnapper_lifecycle_stubs.swift"
   awk '
     BEGIN {
-      count = split("open close setWindows snapToZone advanceLifecycleGeneration isCurrentLifecycle clampSelectedIndex selectWindow selectedWindowForHotkey", names, " ")
+      count = split("open close setWindows snapToZone advanceLifecycleGeneration isCurrentLifecycle refocusAfterSnap clampSelectedIndex selectWindow selectedWindowForHotkey", names, " ")
       for (i = 1; i <= count; i++) wanted[names[i]] = 1
     }
     !capturing && /^[[:space:]]*(private[[:space:]]+)?func[[:space:]]/ {

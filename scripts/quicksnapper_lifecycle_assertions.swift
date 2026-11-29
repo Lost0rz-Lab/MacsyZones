@@ -160,4 +160,34 @@ expect(userLayouts.currentLayoutName == "GridOnly", "disabling zone-only setting
 quickSnapper.deliverPreviousLayout()
 expect(userLayouts.currentLayoutName == "Default", "disabling zone-only setting includes grid layouts in previous-layout order")
 
+// Refocus after both a snap and a list selection uses the panel's generation.
+freshScenario()
+quickSnapper.open()
+NSAnimationContext.completeAll()
+DispatchQueue.main.completeAll()
+quickSnapper.refocusAfterSnap()
+let immediateFocus = NSApp.activations
+DispatchQueue.main.completeAll()
+expect(NSApp.activations == immediateFocus + 1, "live refocus delivers delayed activation")
+quickSnapper.refocusAfterSnap()
+quickSnapper.close()
+let closedFocus = NSApp.activations
+let closedKey = quickSnapper.panel.makeKeyCalls
+DispatchQueue.main.completeAll()
+expect(NSApp.activations == closedFocus && quickSnapper.panel.makeKeyCalls == closedKey, "closed panel rejects delayed refocus")
+quickSnapper.refocusAfterSnap()
+expect(NSApp.activations == closedFocus && DispatchQueue.main.pending.isEmpty, "closed panel rejects new refocus")
+freshScenario()
+quickSnapper.open()
+NSAnimationContext.completeAll()
+DispatchQueue.main.completeAll()
+quickSnapper.refocusAfterSnap()
+quickSnapper.close()
+quickSnapper.open()
+NSAnimationContext.completeAll()
+let reopenedFocus = NSApp.activations
+let reopenedKey = quickSnapper.panel.makeKeyCalls
+DispatchQueue.main.completeAll()
+expect(NSApp.activations == reopenedFocus && quickSnapper.panel.makeKeyCalls == reopenedKey, "old refocus cannot activate a reopened generation")
+
 print("PASS: \(assertions) QuickSnapper lifecycle assertions using extracted production methods; no AppKit or app launch")

@@ -1333,6 +1333,7 @@ class LayoutWindow: ObservableObject {
             }
             for otherSectionWindow in sectionWindows where otherSectionWindow !== sectionWindow {
                 let otherSectionFrame = (SnapFitPolicy.usableTarget(otherSectionWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
+                guard SnapFitPolicy.valid(otherSectionFrame) else { continue }
                 let sectionLeft = sectionFrame.minX
                 let sectionRight = sectionFrame.maxX
                 let sectionBottom = sectionFrame.minY

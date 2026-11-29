@@ -69,3 +69,6 @@ Correct both labeled deletion callbacks. Hard-hide previous layout on selection 
 
 ## D-WP02
 Observer entries retain their originating running application; retries, activation scans, and termination delivery check application lifetime; move/resize callbacks require the current observer and registered element. Consolidated activation scan into one path. Assignment start and retry require visible CG owner/window identity in addition to target display and active ManagedSpaceID. This is a conservative on-screen gate, not proof of exact private per-window Space membership; cross-active-display explicit snaps remain allowed. Added hidden-before-start and hidden-during-retry scenarios. Native verification pending.
+
+## D-WP03 regression and build gate
+QuickSnapper extraction now includes the production refocusAfterSnap method, with four new assertions for active delivery, close-before-delivery, closed invocation and close/reopen generation. Hidden window start/retry scenarios were added to assignment coverage (26 scenarios). Both directions of hover geometry reject invalid projected frames. Before merge, run the actual checkout test scripts and full native Xcode build; Linux fragment checks alone are not acceptance. No automated workflow triggered by this change.
