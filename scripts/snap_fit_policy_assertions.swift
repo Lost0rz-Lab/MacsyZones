@@ -1,0 +1,31 @@
+import Foundation
+
+func check(_ value: @autoclosure () -> Bool, _ message: String) {
+    precondition(value(), message)
+}
+let target = CGRect(x: 100, y: 50, width: 500, height: 700)
+let near = CGRect(x: 101, y: 49, width: 499, height: 701)
+let farEdge = CGRect(x: 102, y: 50, width: 502, height: 700)
+let limited = CGRect(x: 100, y: 50, width: 650, height: 700)
+let shifted = CGRect(x: 120, y: 50, width: 650, height: 700)
+let invalid = CGRect(x: CGFloat.nan, y: 0, width: 500, height: 700)
+func decision(_ actual: CGRect?, previous: CGRect? = nil, attempts: Int = 4,
+              accepted: Bool = true, resizable: Bool? = true) -> SnapFitResult? {
+    SnapFitPolicy.terminalResult(target: target, actual: actual, previous: previous,
+                                 attempts: attempts, limit: 4, accepted: accepted, resizable: resizable)
+}
+check(SnapFitPolicy.matches(target, target), "exact")
+check(SnapFitPolicy.matches(near, target), "rounding tolerance")
+check(!SnapFitPolicy.matches(farEdge, target), "far edge drift")
+check(!SnapFitPolicy.valid(invalid), "non-finite geometry")
+check(decision(near, attempts: 1) == .exact, "early success")
+check(decision(limited, attempts: 1) == nil, "do not classify before retries")
+check(decision(limited, previous: limited) == .limited, "stable constraint")
+check(decision(limited, previous: limited, accepted: false) == .failed, "rejected writes")
+check(decision(limited, resizable: false) == .limited, "fixed size")
+check(decision(shifted, previous: shifted) == .failed, "position mismatch")
+check(decision(nil) == .failed, "unreadable")
+check(decision(invalid) == .failed, "invalid")
+check(decision(limited, previous: target) == .failed, "unstable mismatch")
+check(decision(target, accepted: false) == .exact, "actual result wins")
+print("PASS: 14 snap geometry and decision assertions")

@@ -1758,10 +1758,6 @@ class SnapResizer: NSWindow {
     
     var isMouseOverResizer = false
 
-    typealias MouseUpTaskParam = [(element: AXUIElement, window: NSWindow, screen: NSScreen, sectionConfig: SectionConfig)]
-
-    var mouseUpTask: DispatchWorkItem?
-    var mouseUpTaskParam: MouseUpTaskParam?
     
     init(width: CGFloat, height: CGFloat, relatedSections: [RelatedSection], mode: SnapResizerMode, isMouseOverResizer: Bool = false) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
@@ -1789,6 +1785,9 @@ class SnapResizer: NSWindow {
     }
     
     override func mouseDown(with event: NSEvent) {
+        cancelPendingWindowSnaps()
+        resizeTask?.cancel()
+        draggedOnce = false
         isSnapResizing = true
         
         for sectionResizer in userLayouts.currentLayout.layoutWindow.sectionResizers
@@ -1813,6 +1812,8 @@ class SnapResizer: NSWindow {
     }
     
     override func mouseUp(with event: NSEvent) {
+        resizeTask?.cancel()
+        resizeTask = nil
         isSnapResizing = false
         
         userLayouts.currentLayout.layoutWindow.hide()
@@ -1839,11 +1840,27 @@ class SnapResizer: NSWindow {
         
         userLayouts.save()
 
-        for param in mouseUpTaskParam ?? [] {
-            moveWindowToMatch(element: param.element,
-                              targetWindow: param.window,
-                              targetScreen: param.screen,
-                              sectionConfig: param.sectionConfig)
+        // Use the just-saved targets even if the last drag task was cancelled.
+        let layoutName = userLayouts.currentLayoutName
+        let placed = PlacedWindows.windows
+        for relatedSection in relatedSections {
+            let number = relatedSection.sectionWindow.number
+            guard let config = userLayouts.currentLayout.sectionConfigs[number] else { continue }
+            for (windowId, sectionNumber) in placed where sectionNumber == number {
+                guard PlacedWindows.layouts[windowId] == layoutName,
+                      let element = PlacedWindows.elements[windowId],
+                      let screenNumber = PlacedWindows.screens[windowId],
+                      let workspaceNumber = PlacedWindows.workspaces[windowId],
+                      let screen = resolveScreen(screenNumber: screenNumber) else { continue }
+                prepareWindowSnap(windowId: windowId)
+                let target = config.getAXRect(on: screen)
+                resizeAndMoveWindow(element: element, newPosition: target.origin, newSize: target.size,
+                                    retries: 4) { result, element in
+                    finishWindowSnap(result, element: element, windowId: windowId,
+                                     screenNumber: screenNumber, workspaceNumber: workspaceNumber,
+                                     layoutName: layoutName, sectionNumber: number)
+                }
+            }
         }
     }
 
@@ -1899,7 +1916,6 @@ class SnapResizer: NSWindow {
         resizeTask?.cancel()
         
         resizeTask = DispatchWorkItem {
-            var mouseUpTaskParam: MouseUpTaskParam = []
 
             for relatedSection in self.relatedSections {
                 for (windowId, sectionNumber) in PlacedWindows.windows {
@@ -1924,11 +1940,8 @@ class SnapResizer: NSWindow {
                                           targetScreen: screen,
                                           sectionConfig: sectionConfig,
                                           retries: 1)
-                        
-                        mouseUpTaskParam.append((element: element, window: sectionWindow.window, screen: screen, sectionConfig: sectionConfig))
                     } else {
                         moveWindowToMatch(element: element, targetWindow: sectionWindow.window, retries: 1)
-                        mouseUpTaskParam.append((element: element, window: sectionWindow.window, screen: focusedScreen, sectionConfig: sectionWindow.sectionConfig))
                     }
                 }
             }
