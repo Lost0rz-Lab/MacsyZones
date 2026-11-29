@@ -80,6 +80,58 @@ struct GridConfig: Codable {
     }
 }
 
+// A durable intent makes the two configuration files one logical commit.
+// Replay is idempotent; the journal is removed only after both writes succeed.
+struct LayoutPreferenceJournal: Codable {
+    let layouts: String
+    let preferences: String
+
+    static let fileName = ".layout-preference-transaction.json"
+    static let layoutsName = "UserLayouts.json"
+    static let preferencesName = "SpaceLayoutPreferences.json"
+
+    static func atomicWrite(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
+    }
+
+    static func pending(in directory: URL) throws -> Self? {
+        let url = directory.appendingPathComponent(fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
+    }
+
+    static func recover(in directory: URL,
+                        write: (Data, URL) throws -> Void = atomicWrite) throws {
+        guard let journal = try pending(in: directory) else { return }
+        try write(Data(journal.layouts.utf8), directory.appendingPathComponent(layoutsName))
+        try write(Data(journal.preferences.utf8), directory.appendingPathComponent(preferencesName))
+        try FileManager.default.removeItem(at: directory.appendingPathComponent(fileName))
+    }
+
+    // Throw only BEFORE the durable intent exists. After that the new
+    // snapshot is authoritative, even if materialization needs another retry.
+    func commit(in directory: URL,
+                write: (Data, URL) throws -> Void = Self.atomicWrite) throws -> Error? {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: nil)
+        try Self.recover(in: directory, write: write)
+        try write(JSONEncoder().encode(self), directory.appendingPathComponent(Self.fileName))
+        do {
+            try Self.recover(in: directory, write: write)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    func payload(for fileName: String) -> String? {
+        switch fileName {
+        case Self.layoutsName: return layouts
+        case Self.preferencesName: return preferences
+        default: return nil
+        }
+    }
+}
+
 class UserData {
     var name: String
     var data: String
@@ -115,6 +167,7 @@ class UserData {
         do {
             try FileManager.default.createDirectory(at: filePath.deletingLastPathComponent(),
                                                     withIntermediateDirectories: true, attributes: nil)
+            try LayoutPreferenceJournal.recover(in: filePath.deletingLastPathComponent())
             try data.write(to: filePath, atomically: true, encoding: .utf8)
         } catch {
             lastSaveError = error
@@ -132,7 +185,23 @@ class UserData {
 
     func load() {
         let fileManager = FileManager.default
-        
+        let directory = filePath.deletingLastPathComponent()
+        do {
+            if let journal = try LayoutPreferenceJournal.pending(in: directory) {
+                // Even when disk replay is temporarily blocked, both readers
+                // see the same committed snapshot.
+                if let payload = journal.payload(for: fileName) { data = payload }
+                do { try LayoutPreferenceJournal.recover(in: directory) }
+                catch { lastSaveError = error; debugLog("Configuration replay deferred: \(error)") }
+                if journal.payload(for: fileName) != nil { return }
+            }
+        } catch {
+            lastSaveError = error
+            debugLog("Unreadable configuration transaction: \(error)")
+            // Keep existing files readable; future writes must fail closed
+            // until the journal is repaired.
+        }
+
         if !fileManager.fileExists(atPath: filePath.path) {
             debugLog("File doesn't exist, creating it with default data")
             save()
@@ -523,37 +592,72 @@ class UserLayouts: UserData, ObservableObject {
         }
     }
 
+    private func encodedLayouts(overridingName: String? = nil,
+                                configs: [Int: SectionConfig]? = nil) throws -> String {
+        var snapshot = UserLayoutsData(version: 2, layouts: [:])
+        for (name, layout) in layouts {
+            switch layout.layoutType {
+            case .zone:
+                let sections = name == overridingName ? (configs ?? layout.sectionConfigs) : layout.sectionConfigs
+                snapshot.layouts[name] = LayoutData(layoutType: .zone,
+                    sectionConfigs: sections.values.sorted { ($0.number ?? 0) < ($1.number ?? 0) })
+            case .grid:
+                snapshot.layouts[name] = LayoutData(layoutType: .grid, gridConfig: layout.gridConfig)
+            }
+        }
+        return String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self)
+    }
+
     override func save() {
         lastSaveError = nil
         do {
-            var layoutsData = UserLayoutsData(version: 2, layouts: [:])
-
-            for (name, layout) in layouts {
-                switch layout.layoutType {
-                case .zone:
-                    layoutsData.layouts[name] = LayoutData(
-                        layoutType: .zone,
-                        sectionConfigs: Array(layout.sectionConfigs.values)
-                    )
-                case .grid:
-                    layoutsData.layouts[name] = LayoutData(
-                        layoutType: .grid,
-                        gridConfig: layout.gridConfig
-                    )
-                }
-            }
-
-            let jsonData = try JSONEncoder().encode(layoutsData)
-            if let jsonString = String(data: jsonData, encoding: .utf8) {
-                data = jsonString
-                super.save()
-            }
+            data = try encodedLayouts()
+            super.save()
         } catch {
             lastSaveError = error
             debugLog("Error encoding layouts JSON: \(error)")
         }
     }
-    
+
+    // Persist an edited zone snapshot without mutating the active layout or
+    // its live window objects until the write succeeds.
+    func persistZoneEdit(name: String, configs: [Int: SectionConfig]) -> Bool {
+        let previous = data
+        lastSaveError = nil
+        do {
+            data = try encodedLayouts(overridingName: name, configs: configs)
+            super.save()
+        } catch { lastSaveError = error }
+        if lastSaveError != nil { data = previous; reportSaveFailure(); return false }
+        return true
+    }
+
+    private func commitLayoutAndPreferences(_ preferences: [ScreenSpacePair: String]) -> Bool {
+        lastSaveError = nil
+        do {
+            let preferenceStore = spaceLayoutPreferences
+            guard fileName == LayoutPreferenceJournal.layoutsName,
+                  preferenceStore.fileName == LayoutPreferenceJournal.preferencesName,
+                  filePath.deletingLastPathComponent() == preferenceStore.filePath.deletingLastPathComponent() else {
+                throw CocoaError(.fileWriteInvalidFileName)
+            }
+            let snapshot = try encodedLayouts()
+            let preferenceSnapshot = String(decoding: try JSONEncoder().encode(preferences), as: UTF8.self)
+            let journal = LayoutPreferenceJournal(layouts: snapshot, preferences: preferenceSnapshot)
+            let deferred = try journal.commit(in: filePath.deletingLastPathComponent())
+            data = snapshot
+            preferenceStore.data = preferenceSnapshot
+            preferenceStore.spaces = preferences
+            preferenceStore.lastSaveError = deferred
+            preferenceStore.reportSaveFailure()
+            return true
+        } catch {
+            lastSaveError = error
+            reportSaveFailure()
+            return false
+        }
+    }
+
     func setCurrentLayout(name: String) {
         if layouts.keys.contains(name) {
             currentLayoutName = name
@@ -635,21 +739,19 @@ class UserLayouts: UserData, ObservableObject {
 
             let oldName = currentLayoutName
             layouts.removeValue(forKey: oldName)
-            save()
-            guard lastSaveError == nil else {
+            let preferences = spaceLayoutPreferences.reconciledReferences(oldName: oldName,
+                renamedTo: newName, currentReplacement: newName)
+            guard commitLayoutAndPreferences(preferences) else {
                 layouts.removeValue(forKey: newName)
                 layout.name = oldName
                 layout.materializedLayoutWindow?.name = oldName
                 layout.materializedGridLayoutWindow?.name = oldName
                 layouts[oldName] = layout
-                reportSaveFailure()
                 return
             }
 
             reconcileLayoutAssignments(layoutName: oldName, renamedTo: newName)
             currentLayoutName = newName
-            spaceLayoutPreferences.reconcileLayoutReferences(oldName: oldName, renamedTo: newName, currentReplacement: newName)
-            spaceLayoutPreferences.reportSaveFailure()
         }
     }
     
@@ -661,19 +763,17 @@ class UserLayouts: UserData, ObservableObject {
         if let layout = layouts[currentLayoutName] {
             let oldName = currentLayoutName
             layouts.removeValue(forKey: oldName)
-            save()
-            guard lastSaveError == nil else {
+            let fallbackLayout = layouts.keys.sorted().first!
+            let preferences = spaceLayoutPreferences.reconciledReferences(oldName: oldName,
+                currentReplacement: fallbackLayout)
+            guard commitLayoutAndPreferences(preferences) else {
                 layouts[oldName] = layout
-                reportSaveFailure()
                 return
             }
             layout.materializedLayoutWindow?.closeAllWindows()
             layout.materializedGridLayoutWindow?.close()
             reconcileLayoutAssignments(layoutName: oldName, deleted: true)
-            let fallbackLayout = layouts.keys.sorted().first!
             currentLayoutName = fallbackLayout
-            spaceLayoutPreferences.reconcileLayoutReferences(oldName: oldName, currentReplacement: fallbackLayout)
-            spaceLayoutPreferences.reportSaveFailure()
         }
     }
     

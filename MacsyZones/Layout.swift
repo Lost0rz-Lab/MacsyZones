@@ -905,6 +905,7 @@ class LayoutWindow: ObservableObject {
     
     var isShown = false
     private var visibilityRevision = UUID()
+    private var editingRevision: UUID?
 
     init(name: String, sectionConfigs: [SectionConfig]) {
         self.name = name
@@ -1373,68 +1374,50 @@ class LayoutWindow: ObservableObject {
     }
     
     func onSave() {
-        let focusedScreen = getFocusedScreen()
-        
-        for number in unsavedNewSectionConfigs.keys {
-            guard let newSectionConfig = unsavedNewSectionConfigs[number] else { continue }
-            sectionConfigs[number] = newSectionConfig
-        }
+        guard isEditing, let layout = userLayouts.layouts[name],
+              layout === userLayouts.currentLayout, layout.materializedLayoutWindow === self,
+              layout.geometryRevision == editingRevision,
+              !sectionWindows.isEmpty else { return }
 
-        for number in sectionConfigs.keys {
-            guard var sectionConfig = sectionConfigs[number] else { continue }
-            guard let sectionWindow = sectionWindows.first(where: { $0.number == number }) else { continue }
-            
-            let width = sectionWindow.editorWindow.frame.size.width
-            let height = sectionWindow.editorWindow.frame.size.height
-            
-            var x: CGFloat
-            let y: CGFloat
-            
-            var screenSize: CGSize
-            
-            if let screen = sectionWindow.editorWindow.screen {
-                let windowFrame = sectionWindow.editorWindow.frame
-                let screenFrame = screen.frame
-                screenSize = screenFrame.size
-                
-                x = windowFrame.origin.x - screenFrame.origin.x
-                y = windowFrame.origin.y - screenFrame.origin.y
-            } else {
-                guard let focusedScreen else { continue }
-                
-                screenSize = focusedScreen.frame.size
-                
-                x = sectionWindow.editorWindow.frame.origin.x
-                y = sectionWindow.editorWindow.frame.origin.y
-            }
-            
-            sectionConfig.heightPercentage = height / screenSize.height
-            sectionConfig.widthPercentage = width / screenSize.width
-            sectionConfig.xPercentage = x / screenSize.width
-            sectionConfig.yPercentage = y / screenSize.height
-            
-            self.sectionConfigs[number] = sectionConfig
-            sectionWindow.reset(sectionConfig: sectionConfig)
+        // Stage a complete numbered snapshot; no mutation of the committed
+        // layout, assignment ledger or draft until persistence succeeds.
+        var configs: [Int: SectionConfig] = [:]
+        var mapping: [Int: Int] = [:]
+        let ordered = sectionWindows.sorted { $0.number < $1.number }
+        for (index, section) in ordered.enumerated() {
+            let oldNumber = section.number
+            let frame = section.editorWindow.frame
+            guard let screen = section.editorWindow.screen,
+                  SnapFitPolicy.valid(frame), SnapFitPolicy.valid(screen.frame),
+                  var config = unsavedNewSectionConfigs[oldNumber] ?? sectionConfigs[oldNumber],
+                  mapping[oldNumber] == nil else { return }
+            let number = index + 1
+            config.number = number
+            config.widthPercentage = frame.width / screen.frame.width
+            config.heightPercentage = frame.height / screen.frame.height
+            config.xPercentage = (frame.minX - screen.frame.minX) / screen.frame.width
+            config.yPercentage = (frame.minY - screen.frame.minY) / screen.frame.height
+            configs[number] = config
+            mapping[oldNumber] = number
         }
-        
-        // Preserve surviving zone identity before reArrange renumbers it.
-        let removedNumbers = Set(unsavedRemovedSectionWindows.map { $0.number })
-        let sectionMapping = Dictionary(uniqueKeysWithValues: sectionConfigs.keys.sorted().enumerated()
-            .filter { !removedNumbers.contains($0.element) }
-            .map { ($0.element, $0.offset + 1) })
-        userLayouts.layouts[name]?.sectionConfigs = sectionConfigs
-        reconcileLayoutAssignments(layoutName: name, sectionMapping: sectionMapping)
-        
+        guard userLayouts.persistZoneEdit(name: name, configs: configs) else { return }
+        for section in ordered {
+            if let number = mapping[section.number], let config = configs[number] {
+                section.reset(sectionConfig: config)
+            }
+        }
+        layout.sectionConfigs = configs
+        reconcileLayoutAssignments(layoutName: name, sectionMapping: mapping)
+        for removed in unsavedRemovedSectionWindows {
+            removed.window.close()
+            removed.editorWindow.close()
+        }
         unsavedNewSectionConfigs.removeAll()
         unsavedNewSectionWindows.removeAll()
         unsavedRemovedSectionWindows.removeAll()
-        
         macsyStopEditing()
-        
-        userLayouts.layouts[name]?.reArrange()
-        userLayouts.save()
     }
-    
+
     func onCancel() {
         macsyStopEditing()
     }
@@ -1657,6 +1640,7 @@ class LayoutWindow: ObservableObject {
     func startEditing() {
         cancelLinkedResize(for: self)
         visibilityRevision = UUID()
+        editingRevision = userLayouts.layouts[name]?.geometryRevision
         isEditing = true
         
         sectionWindows.sort {
@@ -1688,6 +1672,7 @@ class LayoutWindow: ObservableObject {
     
     func stopEditing() {
         isEditing = false
+        editingRevision = nil
         
         for sectionWindow in sectionWindows {
             sectionWindow.stopEditing()

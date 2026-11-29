@@ -29,8 +29,11 @@ class SpaceLayoutPreferences: UserData {
     }
 
     func set(screenNumber: Int, spaceNumber: Int, layoutName: String) {
+        lastSaveError = nil
+        let previous = spaces
         guard updateReference(screenNumber: screenNumber, spaceNumber: spaceNumber, layoutName: layoutName) else { return }
         save()
+        if lastSaveError != nil { spaces = previous }
     }
 
     @discardableResult
@@ -50,18 +53,19 @@ class SpaceLayoutPreferences: UserData {
         return name
     }
 
-    func reconcileLayoutReferences(oldName: String, renamedTo: String? = nil, currentReplacement: String) {
-        let affected = spaces.filter { $0.value == oldName }.map { $0.key }
-        lastSaveError = nil
-        for key in affected {
-            if let renamedTo { spaces[key] = renamedTo }
-            else { spaces.removeValue(forKey: key) }
+    func reconciledReferences(oldName: String, renamedTo: String? = nil,
+                              currentReplacement: String) -> [ScreenSpacePair: String] {
+        var snapshot = spaces
+        for key in spaces.keys where spaces[key] == oldName {
+            snapshot[key] = renamedTo
         }
-        // Keep current desktop selection in the same atomic preference write.
-        if let (screen, space) = Self.getCurrentScreenAndSpace() {
-            updateReference(screenNumber: screen, spaceNumber: space, layoutName: currentReplacement)
+        if let (screen, space) = Self.getCurrentScreenAndSpace(), let uuid = displayUUID(for: screen) {
+            for key in snapshot.keys.filter({ $0.displayUUID == uuid && $0.space == space }) {
+                snapshot.removeValue(forKey: key)
+            }
+            snapshot[ScreenSpacePair(screen: screen, space: space, displayUUID: uuid)] = currentReplacement
         }
-        save()
+        return snapshot
     }
 
     func setCurrent(layoutName: String) {
