@@ -560,7 +560,7 @@ private var onboardingWindow: NSWindow?
 @available(macOS 12.0, *)
 func showOnboarding() {
     let window = NSWindow()
-    window.title = "Welcome to MacsyZones"
+    window.title = NSLocalizedString("onboarding.welcome.title", comment: "Onboarding window title")
     window.styleMask = [.titled, .closable, .fullSizeContentView]
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden

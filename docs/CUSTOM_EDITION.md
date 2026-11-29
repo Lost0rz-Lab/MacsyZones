@@ -8,6 +8,7 @@ English remains the development language; Simplified Chinese is provided by nati
 
 ## Validation on macOS
 
+- Run `python3 scripts/check_custom_edition.py` for source checks; pass the built .app path to also check resource packaging.
 - Build the app with Xcode and check that both en.lproj and zh-Hans.lproj resources are bundled.
 - Run the existing scripts/check_lazy_lifecycle.sh and scripts/check_quicksnapper_lifecycle.sh.
 - Launch in English and Simplified Chinese; verify menus, layout editing, onboarding, help dialogs, accessibility prompts and shortcut capture.
