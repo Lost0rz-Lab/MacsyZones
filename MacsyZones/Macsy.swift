@@ -126,6 +126,7 @@ func getWindowUnderMouse() -> (element: AXUIElement, windowId: UInt32)? {
 
 func onMouseDown(event: NSEvent) {
     cancelPendingWindowSnaps()
+    windowMovingOnScreen = nil
     toLeaveElement = nil
     toLeaveSectionWindow = nil
     toLeaveGridRect = nil
@@ -278,7 +279,6 @@ var lastShakeClearTime: TimeInterval = 0
 
 var shakeMagnitudeCount: CGFloat = 0
 
-var justDidMouseUp = false
 
 func getHoveredSectionWindow() -> SectionWindow? {
     debugLog("getHoveredSectionWindow(): isFitting = \(isFitting)")
@@ -486,7 +486,7 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
     let isPlaced = PlacedWindows.isPlaced(windowId: windowId)
     let originalSize = OriginalWindowProperties.getWindowSize(for: windowId)
     
-    if isPlaced && !justDidMouseUp &&
+    if isPlaced &&
         (!appSettings.onlyFallbackToPreviousSizeWithUserEvent || (NSEvent.pressedMouseButtons & 0x1) != 0)
     {
         if placedWindowMoveStartPosition == nil {
@@ -527,7 +527,6 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
         }
     }
     
-    justDidMouseUp = false
     placedWindowMoveStartPosition = nil
     
     if isPlaced {
@@ -704,8 +703,9 @@ private enum VerifiedSnap {
 
     // Live resize and drag restore do not schedule delayed writes.
     static func immediate(element: AXUIElement, target: CGRect) {
-        guard SnapFitPolicy.valid(target), let identity = SnapWindowIdentity(element) else { return }
+        guard let identity = SnapWindowIdentity(element) else { return }
         cancel(identity)
+        guard SnapFitPolicy.valid(target) else { return }
         let positioned = writePosition(element, target.origin)
         let sized = resizable(element) == false || writeSize(element, target.size)
         if !positioned || !sized, let fresh = identity.refresh() {
@@ -716,12 +716,16 @@ private enum VerifiedSnap {
 
     static func start(element: AXUIElement, target: CGRect, attempts: Int,
                       completion: ((SnapFitResult, AXUIElement) -> Void)?) {
-        guard SnapFitPolicy.valid(target), let identity = SnapWindowIdentity(element) else {
+        guard let identity = SnapWindowIdentity(element) else {
+            completion?(.failed, element)
+            return
+        }
+        cancel(identity)
+        guard SnapFitPolicy.valid(target) else {
             completion?(.failed, element)
             return
         }
         let token = UUID()
-        cancel(identity)
         active[identity] = token
         let limit = min(max(attempts, 1), SnapFitPolicy.maximumAttempts)
         var current = element
@@ -878,6 +882,7 @@ func moveWindowToMatch(element: AXUIElement, targetWindow: NSWindow, targetScree
     } else if let position = getAXPosition(for: targetWindow) {
         target = CGRect(origin: position, size: targetWindow.frame.size)
     } else {
+        if let identity = SnapWindowIdentity(element) { VerifiedSnap.cancel(identity) }
         completion?(.failed, element)
         return
     }
@@ -1041,6 +1046,7 @@ func onMouseUp(event: NSEvent) {
     layoutSwitcherPanel.hide()
 
     movingWindowInfo = nil
+    windowMovingOnScreen = nil
     isMovingAWindow = false
     placedWindowMoveStartPosition = nil
     previousPosition = nil
@@ -1107,7 +1113,6 @@ private func handleZoneMouseUp() {
                 }
             }
 
-            justDidMouseUp = true
         }
 
         setIsFitting(false)
@@ -1164,7 +1169,6 @@ private func handleGridMouseUp() {
             }
         }
 
-        justDidMouseUp = true
     }
 
     setIsFitting(false)

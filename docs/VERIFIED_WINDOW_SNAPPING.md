@@ -14,4 +14,7 @@ Validate target and identity; write once; read actual AX size and position after
 - Rapid re-snap A→B, focus switch, drag during retry, close target, equal titles across apps, quick unsnap during retry; no stale or wrong-window writes.
 - Drag, grid, keyboard, linked resize with fast mouse-up (final targets use saved layout), restore original size and cycling.
 - Real macOS: Chrome, native AppKit/SwiftUI, Electron, fixed-size windows; mixed-scale displays and menu bar/Dock boundaries.
-- Existing lifecycle checks plus scripts/check_snap_fit_policy.sh, Xcode build, UI smoke tests. Pure policy tests are not evidence of real AX integration.
+- Existing lifecycle checks plus scripts/check_snap_fit_policy.sh and scripts/check_snap_coordinator.sh (actual production coordinator with deterministic AX/queue stubs), Xcode build, UI smoke tests. Pure policy tests are not evidence of real AX integration.
+
+## Scope caveats
+The existing initial drag-window resolution is retained; identity safety applies after a target is resolved. New mouse-down cancels all pending verification transactions conservatively. AX writes are synchronous system calls; four attempts bound retries, not wall-clock duration. Limited or failed windows are not placed and cannot be cycled/linked-resized as exact members. Full GUI compatibility requires macOS testing.
