@@ -2,6 +2,7 @@
 """Check the customized edition source and optionally its built macOS bundle."""
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -39,6 +40,15 @@ popover = (app / "Popover.swift").read_text(encoding="utf-8")
 assert not re.search(r"^\s*checkUpdateState\(\)\s*$", main, re.MULTILINE), "Automatic startup update enabled"
 assert "updater.checkForUpdates()" not in popover, "Automatic update from menu enabled"
 assert "https://github.com/Lost0rz-Lab/MacsyZones/releases" in popover
+assert 'Picker("Language", selection:' in popover
+assert 'language.save()' in popover
+assert 'AppLanguage.current()' in popover
+for key in ("Language", "Follow System", "Language changes take effect after quitting and reopening MacsyZones."):
+    assert key in en and key in zh
+if len(sys.argv) == 1:
+    language_source = (app / "AppLanguage.swift").read_text(encoding="utf-8")
+    language_tests = (root / "scripts/tests/language-assertions.swift").read_text(encoding="utf-8")
+    subprocess.run(["swift", "-"], input=language_source + "\n" + language_tests, text=True, check=True)
 project = (root / "MacsyZones.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
 assert '"zh-Hans",' in project
 if len(sys.argv) > 1:

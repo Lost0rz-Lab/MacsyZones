@@ -138,3 +138,6 @@
 "Zone Highlighting Strategy" = "分区高亮策略";
 "Zone layouts only" = "仅使用分区布局";
 "Zones" = "分区";
+"Language" = "语言";
+"Follow System" = "跟随系统";
+"Language changes take effect after quitting and reopening MacsyZones." = "退出并重新打开 MacsyZones 后，语言设置将生效。";
