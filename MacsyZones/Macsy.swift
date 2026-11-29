@@ -239,6 +239,11 @@ func onObserverNotification(observer: AXObserver, element: AXUIElement, notifica
                           position: position)
         }
 
+    case kAXWindowResizedNotification:
+        Task { @MainActor in
+            reconcileAssignedGeometry(element: element)
+        }
+
     case kAXWindowCreatedNotification:
         debugLog("New window created, starting to observe it.")
         var pid: pid_t = 0
@@ -348,7 +353,7 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
             draggedWindowElement = element
             draggedWindowInitialPosition = candidate.origin
             VerifiedSnap.cancel(candidate.identity)
-            if PlacedWindows.fitResults[candidate.identity.windowId] == .pending {
+            if PlacedWindows.fitResults[candidate.identity.windowId] == .pending || PlacedWindows.fitResults[candidate.identity.windowId] == .restoring {
                 PlacedWindows.fitResults[candidate.identity.windowId] = .failed
                 PlacedWindows.verifiedFrames[candidate.identity.windowId] = CGRect(origin: candidate.origin, size: VerifiedSnap.frame(element)?.size ?? .zero)
             }
@@ -901,7 +906,7 @@ func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
     if let previousOwner = PlacedWindows.ownerPIDs[windowId], previousOwner != identity.pid {
         forgetAssignedWindow(pid: previousOwner, windowId: windowId)
     }
-    if !PlacedWindows.isPlaced(windowId: windowId) {
+    if PlacedWindows.ownerPIDs[windowId] == nil {
         guard let original = VerifiedSnap.frame(element) else { return }
         OriginalWindowProperties.windowSizeMap[windowId] = original.size
         OriginalWindowProperties.windowPositionMap[windowId] = original.origin
@@ -941,7 +946,7 @@ func restoreAssignedWindow(element: AXUIElement, windowId: UInt32) {
           PlacedWindows.ownerPIDs[windowId] == identity.pid,
           let size = OriginalWindowProperties.getWindowSize(for: windowId),
           let position = OriginalWindowProperties.getWindowPosition(for: windowId) else { return }
-    PlacedWindows.fitResults[windowId] = .pending
+    PlacedWindows.fitResults[windowId] = .restoring
     resizeAndMoveWindow(element: element, newPosition: position, newSize: size, retries: 4) { result, resolved in
         guard PlacedWindows.ownerPIDs[windowId] == identity.pid else { return }
         if result == .exact, identity.matches(resolved) {
@@ -950,8 +955,60 @@ func restoreAssignedWindow(element: AXUIElement, windowId: UInt32) {
             OriginalWindowProperties.windowPositionMap.removeValue(forKey: windowId)
         } else {
             PlacedWindows.fitResults[windowId] = .failed
+            if identity.matches(resolved), let actual = VerifiedSnap.frame(resolved) {
+                PlacedWindows.verifiedFrames[windowId] = actual
+            }
         }
     }
+}
+
+// Do not let an old numeric section silently refer to a different zone.
+// A missing mapping detaches membership but leaves the recovery snapshot alive.
+// A restore is independent of layout geometry and must not be cancelled here.
+func reconcileLayoutAssignments(layoutName: String, renamedTo: String? = nil,
+                                sectionMapping: [Int: Int]? = nil, deleted: Bool = false) {
+    let affected = PlacedWindows.layouts.filter { $0.value == layoutName }.map { $0.key }
+    for id in affected {
+        guard let pid = PlacedWindows.ownerPIDs[id],
+              let section = PlacedWindows.windows[id] else { continue }
+        let restoring = PlacedWindows.fitResults[id] == .restoring
+        if !restoring {
+            VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: id))
+            if sectionMapping != nil || deleted || PlacedWindows.fitResults[id] == .pending {
+                PlacedWindows.fitResults[id] = .failed
+            }
+            if let element = PlacedWindows.elements[id],
+               SnapWindowIdentity(element) == SnapWindowIdentity(pid: pid, windowId: id),
+               let frame = VerifiedSnap.frame(element) {
+                PlacedWindows.verifiedFrames[id] = frame
+            }
+        }
+        if deleted {
+            PlacedWindows.detachMembership(windowId: id)
+        } else if let sectionMapping {
+            if let updated = sectionMapping[section] {
+                PlacedWindows.windows[id] = updated
+            } else {
+                PlacedWindows.detachMembership(windowId: id)
+            }
+        }
+        if let renamedTo, PlacedWindows.isPlaced(windowId: id) {
+            PlacedWindows.layouts[id] = renamedTo
+        }
+    }
+}
+
+// Resize events only invalidate measured fit, never launch another AX write.
+func reconcileAssignedGeometry(element: AXUIElement) {
+    guard let identity = SnapWindowIdentity(element),
+          PlacedWindows.ownerPIDs[identity.windowId] == identity.pid,
+          PlacedWindows.isVerifiedMember(windowId: identity.windowId),
+          !VerifiedSnap.pending(windowId: identity.windowId),
+          let previous = PlacedWindows.verifiedFrames[identity.windowId],
+          let actual = VerifiedSnap.frame(element),
+          !SnapFitPolicy.matches(actual, previous) else { return }
+    PlacedWindows.fitResults[identity.windowId] = .failed
+    PlacedWindows.verifiedFrames[identity.windowId] = actual
 }
 
 func forgetAssignedWindow(pid: pid_t, windowId: UInt32) {

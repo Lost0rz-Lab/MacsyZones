@@ -1225,7 +1225,7 @@ class LayoutWindow: ObservableObject {
         let sectionNumbers = Set(relatedSections.map { $0.sectionWindow.number })
 
         for (windowId, sectionNumber) in PlacedWindows.windows {
-            guard sectionNumbers.contains(sectionNumber) else { continue }
+            guard sectionNumbers.contains(sectionNumber), PlacedWindows.canLinkedResize(windowId: windowId) else { continue }
             guard PlacedWindows.layouts[windowId] == name else { continue }
             guard onScreenWindowIDs.contains(windowId) else { continue }
 
@@ -1415,9 +1415,10 @@ class LayoutWindow: ObservableObject {
             sectionWindow.reset(sectionConfig: sectionConfig)
         }
         
+        // Preserve surviving zone identity before reArrange renumbers it.
+        let sectionMapping = Dictionary(uniqueKeysWithValues: sectionConfigs.keys.sorted().enumerated().map { ($0.element, $0.offset + 1) })
         userLayouts.layouts[name]?.sectionConfigs = sectionConfigs
-        
-        userLayouts.save()
+        reconcileLayoutAssignments(layoutName: name, sectionMapping: sectionMapping)
         
         unsavedNewSectionConfigs.removeAll()
         unsavedNewSectionWindows.removeAll()
@@ -1426,6 +1427,7 @@ class LayoutWindow: ObservableObject {
         macsyStopEditing()
         
         userLayouts.layouts[name]?.reArrange()
+        userLayouts.save()
     }
     
     func onCancel() {
@@ -1854,7 +1856,8 @@ class SnapResizer: NSWindow {
             let number = relatedSection.sectionWindow.number
             guard let config = userLayouts.currentLayout.sectionConfigs[number] else { continue }
             for (windowId, sectionNumber) in placed where sectionNumber == number {
-                guard PlacedWindows.layouts[windowId] == layoutName,
+                guard PlacedWindows.canLinkedResize(windowId: windowId),
+                      PlacedWindows.layouts[windowId] == layoutName,
                       let element = PlacedWindows.elements[windowId],
                       let screenNumber = PlacedWindows.screens[windowId],
                       let workspaceNumber = PlacedWindows.workspaces[windowId],
@@ -1921,7 +1924,8 @@ class SnapResizer: NSWindow {
             guard isSnapResizing else { return }
             for relatedSection in self.relatedSections {
                 for (windowId, sectionNumber) in PlacedWindows.windows {
-                    guard let element = PlacedWindows.elements[windowId] else { continue }
+                    guard PlacedWindows.canLinkedResize(windowId: windowId),
+                          let element = PlacedWindows.elements[windowId] else { continue }
                     
                     let sectionWindow = relatedSection.sectionWindow
                     
@@ -1935,7 +1939,6 @@ class SnapResizer: NSWindow {
                     guard let screen = resolveScreen(screenNumber: screenNumber) else { continue }
                     let config = sectionWindow.sectionConfig.getUpdated(for: sectionWindow.window, on: focusedScreen)
                     guard let target = SnapFitPolicy.usableTarget(config.getAXRect(on: screen), within: visibleAXRect(on: screen)) else { continue }
-                    guard PlacedWindows.ownerPIDs[windowId] != nil else { continue }
                     PlacedWindows.fitResults[windowId] = .pending
                     resizeAndMoveWindow(element: element, newPosition: target.origin, newSize: target.size, retries: 1)
                 }

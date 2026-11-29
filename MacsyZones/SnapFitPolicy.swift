@@ -2,7 +2,7 @@
 import Foundation
 
 enum SnapFitResult: String {
-    case pending, exact, limited, failed, cancelled
+    case pending, exact, limited, failed, restoring, cancelled
 }
 
 enum SnapFitPolicy {

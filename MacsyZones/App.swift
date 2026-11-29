@@ -172,6 +172,7 @@ final class WindowObserverManager {
 
         let movedStatus = AXObserverAddNotification(entry.observer, element, kAXWindowMovedNotification as CFString, nil)
         let destroyedStatus = AXObserverAddNotification(entry.observer, element, kAXUIElementDestroyedNotification as CFString, nil)
+        let resizedStatus = AXObserverAddNotification(entry.observer, element, kAXWindowResizedNotification as CFString, nil)
 
         func isRegistered(_ status: AXError) -> Bool {
             status == .success || status == .notificationAlreadyRegistered
@@ -181,6 +182,12 @@ final class WindowObserverManager {
             debugLog("Failed to register AX notifications for pid \(pid) (moved=\(movedStatus.rawValue), destroyed=\(destroyedStatus.rawValue))")
             scheduleObserveRetry(pid: pid, element: element, attempt: attempt)
             return
+        }
+
+        // Some applications do not expose resize notifications. Do not drop
+        // working move/destroy observers because of that optional capability.
+        if !isRegistered(resizedStatus) {
+            debugLog("Resize notification unavailable for pid \(pid): \(resizedStatus.rawValue)")
         }
 
         if let windowID {

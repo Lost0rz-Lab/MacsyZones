@@ -9,3 +9,6 @@ Clip executed target rectangles to the current screen visibleFrame in AX coordin
 
 ## Checks
 Run scripts/check_snap_fit_policy.sh and scripts/check_snap_coordinator.sh. The latter extracts production coordinator, assignment/restore methods and PlacedWindows with deterministic AX/queue/layout collaborators. Existing lifecycle checks, real Xcode build and macOS GUI tests still required: fast drag, focus switch, click during verification, repeated linked resize, constrained window recovery, layout edit/delete, mixed displays and app window closure. The strict drag heuristic intentionally fails closed if the matching movement notification is missing; real-world drag acceptance needs testing. No CI or release claim.
+
+## Layout and restore lifecycle
+Layout save remaps surviving section numbers before renumbering and detaches deleted zones. Rename migrates membership; deletion retains recovery ownership without membership. Restore has a separate restoring status and is excluded from linked resizing; layout edits do not cancel restoration. A resize notification invalidates stale measured fit without writing geometry. Optional resize notification registration must not disable move/destroy observation. Apps lacking resize notifications still require real GUI validation.

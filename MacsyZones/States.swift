@@ -85,8 +85,22 @@ class PlacedWindows {
         donationReminder.count()
     }
     
+    // Recovery ownership outlives membership if the layout/zone is deleted.
+    static func detachMembership(windowId: UInt32) {
+        windows.removeValue(forKey: windowId)
+        layouts.removeValue(forKey: windowId)
+        screens.removeValue(forKey: windowId)
+        workspaces.removeValue(forKey: windowId)
+    }
+
+    static func canLinkedResize(windowId: UInt32) -> Bool {
+        isPlaced(windowId: windowId) && ownerPIDs[windowId] != nil
+            && fitResults[windowId] != .restoring
+    }
+
     static func isVerifiedMember(windowId: UInt32) -> Bool {
-        fitResults[windowId] == .exact || fitResults[windowId] == .limited
+        isPlaced(windowId: windowId)
+            && (fitResults[windowId] == .exact || fitResults[windowId] == .limited)
     }
 
     static func isPlaced(windowId: UInt32) -> Bool {
