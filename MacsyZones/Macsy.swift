@@ -962,7 +962,9 @@ func restoreAssignedWindow(element: AXUIElement, windowId: UInt32) {
     PlacedWindows.fitResults[windowId] = .restoring
     resizeAndMoveWindow(element: element, newPosition: position, newSize: size, retries: 4) { result, resolved in
         guard PlacedWindows.ownerPIDs[windowId] == identity.pid else { return }
-        if result == .exact, identity.matches(resolved) {
+        if result == .exact, identity.matches(resolved),
+           let actual = VerifiedSnap.frame(resolved),
+           SnapFitPolicy.matches(actual, CGRect(origin: position, size: size)) {
             PlacedWindows.unplace(windowId: windowId)
             OriginalWindowProperties.windowSizeMap.removeValue(forKey: windowId)
             OriginalWindowProperties.windowPositionMap.removeValue(forKey: windowId)
@@ -1036,6 +1038,23 @@ func reconcileAssignedGeometry(element: AXUIElement) {
     if let actual, SnapFitPolicy.matches(actual, previous) { return }
     PlacedWindows.fitResults[identity.windowId] = .failed
     PlacedWindows.verifiedFrames[identity.windowId] = actual
+}
+
+// Never let an old delayed snap continue after leaving its bound Space.
+// Explicit restores can lack membership; conservatively cancel in-flight
+// restore writes on any Space switch, keeping the recovery snapshot.
+func invalidatePendingSnapsForSpaceChange() {
+    for (id, pid) in Array(PlacedWindows.ownerPIDs) {
+        let fit = PlacedWindows.fitResults[id]
+        guard fit == .pending || fit == .restoring else { continue }
+        if fit == .pending,
+           let screenNumber = PlacedWindows.screens[id], let spaceID = PlacedWindows.spaceIDs[id],
+           let screen = resolveScreen(screenNumber: screenNumber),
+           SpaceLayoutPreferences.getSpaceContext(on: screen)?.id == spaceID { continue }
+        VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: id))
+        PlacedWindows.fitResults[id] = .failed
+        PlacedWindows.verifiedFrames.removeValue(forKey: id)
+    }
 }
 
 // Display topology changes may move windows independently of MacsyZones.
@@ -1371,6 +1390,10 @@ func assignedWindowInActiveScope(windowId: UInt32, screenNumber: Int, spaceID: U
           let visible = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
           visible.contains(where: { ($0[kCGWindowNumber as String] as? UInt32) == windowId &&
               ($0[kCGWindowOwnerPID as String] as? Int32) == pid }) else { return nil }
+    if PlacedWindows.isVerifiedMember(windowId: windowId) {
+        reconcileAssignedGeometry(element: element)
+        guard PlacedWindows.isVerifiedMember(windowId: windowId) else { return nil }
+    }
     return element
 }
 

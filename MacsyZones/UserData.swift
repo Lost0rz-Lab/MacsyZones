@@ -587,10 +587,15 @@ class UserLayouts: UserData, ObservableObject {
         let newLayout = UserLayout(name: name, sectionConfigs: [SectionConfig.defaultSection])
         layouts[name] = newLayout
 
+        save()
+        guard lastSaveError == nil else {
+            layouts.removeValue(forKey: name)
+            reportSaveFailure()
+            return
+        }
         currentLayoutName = name
         spaceLayoutPreferences.setCurrent(layoutName: name)
-
-        userLayouts.save()
+        spaceLayoutPreferences.reportSaveFailure()
     }
 
     func createGridLayout(name: String, rows: Int, columns: Int) {
@@ -603,10 +608,15 @@ class UserLayouts: UserData, ObservableObject {
         let newLayout = UserLayout(name: name, gridConfig: gridConfig)
         layouts[name] = newLayout
 
+        save()
+        guard lastSaveError == nil else {
+            layouts.removeValue(forKey: name)
+            reportSaveFailure()
+            return
+        }
         currentLayoutName = name
         spaceLayoutPreferences.setCurrent(layoutName: name)
-
-        userLayouts.save()
+        spaceLayoutPreferences.reportSaveFailure()
     }
     
     func renameCurrentLayout(to newName: String) {
@@ -638,7 +648,7 @@ class UserLayouts: UserData, ObservableObject {
 
             reconcileLayoutAssignments(layoutName: oldName, renamedTo: newName)
             currentLayoutName = newName
-            spaceLayoutPreferences.reconcileLayoutReferences(oldName: oldName, renamedTo: newName)
+            spaceLayoutPreferences.reconcileLayoutReferences(oldName: oldName, renamedTo: newName, currentReplacement: newName)
             spaceLayoutPreferences.reportSaveFailure()
         }
     }
@@ -662,7 +672,7 @@ class UserLayouts: UserData, ObservableObject {
             reconcileLayoutAssignments(layoutName: oldName, deleted: true)
             let fallbackLayout = layouts.keys.sorted().first!
             currentLayoutName = fallbackLayout
-            spaceLayoutPreferences.reconcileLayoutReferences(oldName: oldName)
+            spaceLayoutPreferences.reconcileLayoutReferences(oldName: oldName, currentReplacement: fallbackLayout)
             spaceLayoutPreferences.reportSaveFailure()
         }
     }
@@ -687,10 +697,15 @@ class UserLayouts: UserData, ObservableObject {
 
             layouts[newName] = duplicatedLayout
 
+            save()
+            guard lastSaveError == nil else {
+                layouts.removeValue(forKey: newName)
+                reportSaveFailure()
+                return
+            }
             currentLayoutName = newName
             spaceLayoutPreferences.setCurrent(layoutName: newName)
-
-            save()
+            spaceLayoutPreferences.reportSaveFailure()
         }
     }
 }

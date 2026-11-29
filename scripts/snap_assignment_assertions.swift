@@ -226,4 +226,15 @@ DispatchQueue.main.drain()
 smallMove.rect.origin.x += 5
 reconcileAssignedGeometry(element: smallMove)
 precondition(!PlacedWindows.isVerifiedMember(windowId: 123))
-print("PASS: 21 assignment lifecycle scenarios")
+clearAssignments()
+let switchAwayBack = window(124)
+switchAwayBack.ignoreWrites = 2
+assign(switchAwayBack)
+let writesBeforeSwitch = switchAwayBack.positionWrites
+SpaceLayoutPreferences.context = (2, 102)
+invalidatePendingSnapsForSpaceChange()
+SpaceLayoutPreferences.context = (1, 101)
+DispatchQueue.main.drain()
+precondition(switchAwayBack.positionWrites == writesBeforeSwitch && PlacedWindows.fitResults[124] == .failed)
+precondition(OriginalWindowProperties.getWindowSize(for: 124) == original.size)
+print("PASS: 22 assignment lifecycle scenarios")

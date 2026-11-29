@@ -29,11 +29,17 @@ class SpaceLayoutPreferences: UserData {
     }
 
     func set(screenNumber: Int, spaceNumber: Int, layoutName: String) {
-        guard let uuid = displayUUID(for: screenNumber) else { return }
+        guard updateReference(screenNumber: screenNumber, spaceNumber: spaceNumber, layoutName: layoutName) else { return }
+        save()
+    }
+
+    @discardableResult
+    private func updateReference(screenNumber: Int, spaceNumber: Int, layoutName: String) -> Bool {
+        guard let uuid = displayUUID(for: screenNumber) else { return false }
         let matching = spaces.keys.filter { $0.displayUUID == uuid && $0.space == spaceNumber }
         for key in matching { spaces.removeValue(forKey: key) }
         spaces[ScreenSpacePair(screen: screenNumber, space: spaceNumber, displayUUID: uuid)] = layoutName
-        save()
+        return true
     }
 
     func get(screenNumber: Int, spaceNumber: Int) -> String? {
@@ -44,13 +50,16 @@ class SpaceLayoutPreferences: UserData {
         return name
     }
 
-    func reconcileLayoutReferences(oldName: String, renamedTo: String? = nil) {
+    func reconcileLayoutReferences(oldName: String, renamedTo: String? = nil, currentReplacement: String) {
         let affected = spaces.filter { $0.value == oldName }.map { $0.key }
         lastSaveError = nil
-        guard !affected.isEmpty else { return }
         for key in affected {
             if let renamedTo { spaces[key] = renamedTo }
             else { spaces.removeValue(forKey: key) }
+        }
+        // Keep current desktop selection in the same atomic preference write.
+        if let (screen, space) = Self.getCurrentScreenAndSpace() {
+            updateReference(screenNumber: screen, spaceNumber: space, layoutName: currentReplacement)
         }
         save()
     }
@@ -170,6 +179,7 @@ class SpaceLayoutPreferences: UserData {
             queue: .main,
             using: { notification in
                 cancelLinkedResize()
+                invalidatePendingSnapsForSpaceChange()
                 stopEditing()
                 setIsFitting(false)
                 userLayouts.hideAllSectionWindows()

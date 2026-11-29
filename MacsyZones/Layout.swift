@@ -1202,7 +1202,7 @@ class LayoutWindow: ObservableObject {
 
     func hasVisibleSnappedWindow(in relatedSections: [RelatedSection]) -> Bool {
         guard let screen = getFocusedScreen(), let screenNumber = getScreenNumber(screen: screen),
-              let space = SpaceLayoutPreferences.getSpaceNumber(on: screen) else { return false }
+              let space = SpaceLayoutPreferences.getSpaceContext(on: screen) else { return false }
         let onScreenWindowIDs: Set<UInt32> = {
             guard let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
                 return []
@@ -1224,9 +1224,10 @@ class LayoutWindow: ObservableObject {
             guard sectionNumbers.contains(sectionNumber), PlacedWindows.canLinkedResize(windowId: windowId) else { continue }
             guard PlacedWindows.layouts[windowId] == name,
                   PlacedWindows.screens[windowId] == screenNumber,
-                  PlacedWindows.workspaces[windowId] == space,
+                  PlacedWindows.spaceIDs[windowId] == space.id,
+                  PlacedWindows.isVerifiedMember(windowId: windowId),
                   onScreenWindowIDs.contains(windowId),
-                  let element = assignedWindowElement(windowId: windowId),
+                  let element = assignedWindowInActiveScope(windowId: windowId, screenNumber: screenNumber, spaceID: space.id),
                   let geometry = getElementSizeAndPosition(element: element),
                   SnapFitPolicy.usableTarget(CGRect(origin: geometry.position, size: geometry.size), within: visibleAXRect(on: screen)) != nil else { continue }
 
@@ -1941,7 +1942,8 @@ class SnapResizer: NSWindow {
 
         // Compute every new zone from the same captured display before
         // mutating layout revision or resetting any overlay.
-        var configs = layout.sectionConfigs
+        let originalConfigs = layout.sectionConfigs
+        var configs = originalConfigs
         for related in relatedSections {
             let section = related.sectionWindow
             guard let config = configs[section.number],
@@ -1950,6 +1952,16 @@ class SnapResizer: NSWindow {
         }
         layout.sectionConfigs = configs
         userLayouts.save()
+        guard userLayouts.lastSaveError == nil else {
+            layout.sectionConfigs = originalConfigs
+            for related in relatedSections {
+                if let config = originalConfigs[related.sectionWindow.number] {
+                    related.sectionWindow.reset(sectionConfig: config)
+                }
+            }
+            userLayouts.reportSaveFailure()
+            return
+        }
 
         let placed = PlacedWindows.windows
         let layoutName = layout.name
