@@ -35,7 +35,7 @@ struct ShortcutInputView: View {
                 toggleListening()
             }) {
                 VStack {
-                    Text(isListening ? "Listening for shortcut..." : shortcut.isEmpty ? "Click to set shortcut" : presentingShortcut(shortcut))
+                    Text(isListening ? NSLocalizedString("Listening for shortcut...", comment: "") : shortcut.isEmpty ? NSLocalizedString("Click to set shortcut", comment: "") : presentingShortcut(shortcut))
                         .padding()
                         .frame(maxWidth: .infinity)
                         .cornerRadius(7)
@@ -217,7 +217,7 @@ struct Main: View {
         let level = Int((relative / CGFloat(maxSensitivty - minSensitivity)) * CGFloat(levels.count))
         let index = max(0, min(level, levels.count - 1))
         
-        return levels[index]
+        return NSLocalizedString(levels[index], comment: "Shake sensitivity")
     }
     
     @State private var startAtLogin = false
@@ -724,145 +724,62 @@ struct Main: View {
             } else if showLayoutHelpDialog {
                 return Alert(
                    title: Text("Layouts"),
-                   message: Text("""
-                   You can add, remove, rename layouts and select a layout for your current (screen, workspace) pair.
-               
-                   MacsyZones will remember the layout you selected for each (screen, workspace) pair.
-               
-                   Important: Please do NOT place your zones on multiple screens while you are editing a layout. It is an undefined behavior for MacsyZones so far.
-               
-                   Instead, you can create many layouts for each screen (or workspace) and switch between them easily; MacsyZones will remember the layout you selected for each (screen, workspace) pair.
-               
-                   Enjoy! 🥳
-               """),
+                   message: Text("help.layouts"),
                    dismissButton: .default(Text("OK"))
                 )
             } else if showModifierKeyHelpDialog {
                 return Alert(
                    title: Text("Modifier Key"),
-                   message: Text("""
-                       Modifier key is mainly for performing snap resize but you can also use it to snap your windows to your zones.
-                   
-                       Modifier key has a delay that you can adjust; when you press and hold the modifier key, MacsyZones will start to show you the zones with snap resizers between them.
-                   
-                       You can hold the modifier key and perform snap resizing with your mouse or trackpad.
-                       
-                       Enjoy! 🥳
-                   """),
+                   message: Text("help.modifier"),
                    dismissButton: .default(Text("OK"))
                 )
             } else if showSnapKeyHelpDialog {
                 return Alert(
                    title: Text("Snap Key"),
-                   message: Text("""
-                       Snap key is for snapping your windows to your zones.
-                   
-                       You can hold the snap key and drag your windows to the zones.
-                   
-                       Snap key works only while you are moving a window.
-                   
-                       Enjoy! 🥳
-                   """),
+                   message: Text("help.snap"),
                    dismissButton: .default(Text("OK"))
                 )
            } else if showQuickSnapperHelpDialog {
                return Alert(
                    title: Text("Quick Snap Shortcut"),
-                   message: Text("""
-                       Quick Snap shortcut is for activating the Quick Snapper. 
-                       
-                       Quick Snapper is a feature that allows you to snap your windows to your zones with your keyboard easily and very quickly.
-                   
-                       It is also useful as a window switcher. (Like Windows' Alt+Tab window switcher.)
-                       
-                       Enjoy! 🥳
-                   """),
+                   message: Text("help.quick"),
                    dismissButton: .default(Text("OK"))
                 )
            } else if showSnapResizeHelpDialog {
                return Alert(
                   title: Text("Snap Resize"),
-                  message: Text("""
-                      Snap resizing is a feature that allows you to resize your windows to your zones.
-                      
-                      You can enable or disable snap resizing and adjust the snap threshold.
-                  
-                      Modifier key has a delay that you can adjust; when you press and hold the modifier key, MacsyZones will start to show you the zones with snap resizers between them.
-                  
-                      You can hold the modifier key and perform snap resizing with your mouse or trackpad.
-                      
-                      Enjoy! 🥳
-                  """),
+                  message: Text("help.resize"),
                   dismissButton: .default(Text("OK"))
                )
            } else if showWindowCyclingHelpDialog {
                return Alert(
                   title: Text("Window Cycling"),
-                  message: Text("""
-                      Window cycling allows you to quickly switch between multiple windows within the same zone.
-                      
-                      When you have multiple windows placed in the same zone, you can use the configured shortcuts to cycle through them.
-                      
-                      • Cycle Forward: Brings the next window in the zone to the front
-                      • Cycle Backward: Brings the previous window in the zone to the front
-                      
-                      The cycling will only affect windows that are currently placed in zones, and will cycle through windows in the same zone as the currently focused window.
-                      
-                      Enjoy! 🥳
-                  """),
+                  message: Text("help.cycling"),
                   dismissButton: .default(Text("OK"))
                )
             } else if showSnapHighlightStrategyHelpDialog {
                 return Alert(
                     title: Text("Zone Highlighting Strategy"),
-                    message: Text("""
-                        While you are moving a window and holding Snap Key, you'll be seeing your zones; this option lets you choose how zones will be highlighted.
-
-                        We have two options; Center Proximity and Flat:
-
-                        • Center Proximity: The zone that has the closest center circle to mouse pointer will be highlighted.
-                        • Flat: The zone visibly most front and under mouse pointer will be highlighted.
-
-                        Note: The other option "Prioritize zone center" has higher priority.
-
-                        Enjoy! 🥳
-                    """),
+                    message: Text("help.highlight"),
                     dismissButton: .default(Text("OK"))
                 )
             } else if showPerDesktopLayoutsHelpDialog {
                 return Alert(
                     title: Text("Per-desktop layouts"),
-                    message: Text("""
-                        If you enable this option, MacsyZones will remember your preffered/selected layout for each macOS workspace (virtual desktop) / screen pair.
-                    
-                        Enjoy! 🥳
-                    """),
+                    message: Text("help.desktop"),
                     dismissButton: .default(Text("OK"))
                 )
             } else if showLayoutSwitcherHelpDialog {
                 return Alert(
                     title: Text("Layout Switcher & Snap w/ Ease"),
-                    message: Text("""
-                        Layout Switcher is a feature that allows you to switch and start snapping on a layout while you move a window.
-                        
-                        Without Snap Key or Right-click to Snap, you can hold your mouse pointer on a layout and leave your window on a zone to snap with ease.
-                    
-                        Enjoy! 🥳
-                    """),
+                    message: Text("help.switcher"),
                     dismissButton: .default(Text("OK"))
                 )
             } else {
                 
                 return Alert(
                     title: Text("About MacsyZones"),
-                    message: Text("""
-                        Copyright ©️ 2024, Oğuzhan Eroğlu (https://meowingcat.io).
-                        
-                        MacsyZones helps you organize your windows efficiently.
-                        
-                        Version: \(appVersion) (Build: \(appBuild))
-                    
-                    """),
+                    message: Text(String(format: NSLocalizedString("about.message", comment: "About dialog"), appVersion, appBuild)),
                     primaryButton: .default(Text("Source Code")) {
                         if let url = URL(string: "https://github.com/Lost0rz-Lab/MacsyZones") {
                             NSWorkspace.shared.open(url)

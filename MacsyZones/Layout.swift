@@ -105,22 +105,22 @@ enum PositioningPreset: Hashable {
     
     var tooltip: String {
         switch self {
-        case .leftHalf: return "Left Half"
-        case .rightHalf: return "Right Half"
-        case .topHalf: return "Top Half"
-        case .bottomHalf: return "Bottom Half"
-        case .topLeft: return "Top Left Quarter"
-        case .topRight: return "Top Right Quarter"
-        case .bottomLeft: return "Bottom Left Quarter"
-        case .bottomRight: return "Bottom Right Quarter"
-        case .leftThird: return "Left Third"
-        case .centerThirdVertical: return "Center Third (Vertical)"
-        case .rightThird: return "Right Third"
-        case .topThird: return "Top Third"
-        case .centerThirdHorizontal: return "Center Third (Horizontal)"
-        case .bottomThird: return "Bottom Third"
-        case .center: return "Center"
-        case .fullScreen: return "Full Screen"
+        case .leftHalf: return NSLocalizedString("Left Half", comment: "Positioning preset")
+        case .rightHalf: return NSLocalizedString("Right Half", comment: "Positioning preset")
+        case .topHalf: return NSLocalizedString("Top Half", comment: "Positioning preset")
+        case .bottomHalf: return NSLocalizedString("Bottom Half", comment: "Positioning preset")
+        case .topLeft: return NSLocalizedString("Top Left Quarter", comment: "Positioning preset")
+        case .topRight: return NSLocalizedString("Top Right Quarter", comment: "Positioning preset")
+        case .bottomLeft: return NSLocalizedString("Bottom Left Quarter", comment: "Positioning preset")
+        case .bottomRight: return NSLocalizedString("Bottom Right Quarter", comment: "Positioning preset")
+        case .leftThird: return NSLocalizedString("Left Third", comment: "Positioning preset")
+        case .centerThirdVertical: return NSLocalizedString("Center Third (Vertical)", comment: "Positioning preset")
+        case .rightThird: return NSLocalizedString("Right Third", comment: "Positioning preset")
+        case .topThird: return NSLocalizedString("Top Third", comment: "Positioning preset")
+        case .centerThirdHorizontal: return NSLocalizedString("Center Third (Horizontal)", comment: "Positioning preset")
+        case .bottomThird: return NSLocalizedString("Bottom Third", comment: "Positioning preset")
+        case .center: return NSLocalizedString("Center", comment: "Positioning preset")
+        case .fullScreen: return NSLocalizedString("Full Screen", comment: "Positioning preset")
         }
     }
     

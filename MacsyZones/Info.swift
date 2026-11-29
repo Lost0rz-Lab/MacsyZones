@@ -1,7 +1,7 @@
 //
 // MacsyZones, macOS system utility for managing windows on your Mac.
 //
-// https://github.com/Lost0rz-Lab/MacsyZones/releases
+// https://macsyzones.com
 //
 // Copyright © 2024, Oğuzhan Eroğlu <meowingcate@gmail.com> (https://meowingcat.io)
 //
@@ -303,7 +303,7 @@ struct UpdateFailedView: View {
                 
                 VStack(spacing: 8) {
                     Button(action: {
-                        if let url = URL(string: "https://macsyzones.com") {
+                        if let url = URL(string: "https://github.com/Lost0rz-Lab/MacsyZones/releases") {
                             NSWorkspace.shared.open(url)
                         }
                     }) {
