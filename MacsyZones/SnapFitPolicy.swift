@@ -31,6 +31,16 @@ enum SnapFitPolicy {
         return valid(result) ? result : nil
     }
 
+    // A shared delta keeps both edges moving together, even when one
+    // region reaches its minimum geometric size. App-specific constraints
+    // are measured separately by verified snapping.
+    static func linkedResizeDelta(requested: CGFloat, growing: [CGFloat], shrinking: [CGFloat]) -> CGFloat? {
+        guard requested.isFinite, !growing.isEmpty, !shrinking.isEmpty,
+              (growing + shrinking).allSatisfy({ $0.isFinite && $0 >= 1 }),
+              let smallestGrowing = growing.min(), let smallestShrinking = shrinking.min() else { return nil }
+        return min(max(requested, 1 - smallestGrowing), smallestShrinking - 1)
+    }
+
     static func samePosition(_ a: CGPoint, _ b: CGPoint) -> Bool {
         abs(a.x - b.x) <= tolerance && abs(a.y - b.y) <= tolerance
     }

@@ -1761,6 +1761,44 @@ class SnapResizer: NSWindow {
     
     var resizeDelay = 0.1
     var resizeTask: DispatchWorkItem? = nil
+    private var resizeSession: UUID?
+    private var resizeLayout: UserLayout?
+    private var resizeRevision: UUID?
+    private var resizeScreenNumber: Int?
+    private var resizeVisibleFrame: CGRect?
+    private var resizeScreenFrame: CGRect?
+    private var liveResizedIDs: Set<UInt32> = []
+
+    private func validResizeContext() -> (UserLayout, NSScreen)? {
+        guard let layout = resizeLayout, let revision = resizeRevision,
+              let number = resizeScreenNumber, let visible = resizeVisibleFrame,
+              let full = resizeScreenFrame,
+              userLayouts.layouts[layout.name] === layout,
+              userLayouts.currentLayout === layout, layout.geometryRevision == revision,
+              let screen = resolveScreen(screenNumber: number),
+              SnapFitPolicy.matches(screen.visibleFrame, visible),
+              SnapFitPolicy.matches(screen.frame, full) else { return nil }
+        return (layout, screen)
+    }
+
+    private func finishResizeSession() {
+        resizeTask?.cancel()
+        resizeTask = nil
+        // Immediate live writes have no completion. Never leave abandoned
+        // windows marked pending or verified against an uncommitted layout.
+        for id in liveResizedIDs where PlacedWindows.fitResults[id] == .pending && !hasPendingWindowSnap(windowId: id) {
+            PlacedWindows.fitResults[id] = .failed
+            PlacedWindows.verifiedFrames.removeValue(forKey: id)
+        }
+        liveResizedIDs.removeAll()
+        resizeSession = nil
+        resizeLayout = nil
+        resizeRevision = nil
+        resizeScreenNumber = nil
+        resizeVisibleFrame = nil
+        resizeScreenFrame = nil
+        isSnapResizing = false
+    }
     
     var isMouseOverResizer = false
 
@@ -1791,11 +1829,24 @@ class SnapResizer: NSWindow {
     }
     
     override func mouseDown(with event: NSEvent) {
-        resizeTask?.cancel()
+        finishResizeSession()
         draggedOnce = false
+        let layout = userLayouts.currentLayout
+        guard layout.layoutType == .zone,
+              let overlay = layout.materializedLayoutWindow,
+              !relatedSections.isEmpty,
+              relatedSections.allSatisfy({ $0.sectionWindow.layoutWindow === overlay && layout.sectionConfigs[$0.sectionWindow.number] != nil }),
+              let screen = getFocusedScreen(), let number = getScreenNumber(screen: screen),
+              self.screen == screen else { return }
+        resizeLayout = layout
+        resizeRevision = layout.geometryRevision
+        resizeScreenNumber = number
+        resizeVisibleFrame = screen.visibleFrame
+        resizeScreenFrame = screen.frame
+        resizeSession = UUID()
         isSnapResizing = true
         
-        for sectionResizer in userLayouts.currentLayout.layoutWindow.sectionResizers
+        for sectionResizer in overlay.sectionResizers
         where sectionResizer !== self {
             sectionResizer.orderOut(nil)
         }
@@ -1817,48 +1868,39 @@ class SnapResizer: NSWindow {
     }
     
     override func mouseUp(with event: NSEvent) {
+        guard resizeSession != nil else { return }
         resizeTask?.cancel()
         resizeTask = nil
-        isSnapResizing = false
-        
-        userLayouts.currentLayout.layoutWindow.hide()
-        
-        if !draggedOnce {
-            return
+        defer { finishResizeSession() }
+        resizeLayout?.materializedLayoutWindow?.hide()
+        guard draggedOnce, let (layout, screen) = validResizeContext() else { return }
+
+        // Compute every new zone from the same captured display before
+        // mutating layout revision or resetting any overlay.
+        var configs = layout.sectionConfigs
+        for related in relatedSections {
+            let section = related.sectionWindow
+            guard let config = configs[section.number],
+                  SnapFitPolicy.valid(section.window.frame) else { return }
+            configs[section.number] = config.getUpdated(for: section.window, on: screen)
         }
-        
-        guard let focusedScreen = getFocusedScreen() else { return }
-        
-        let sectionConfigs = userLayouts.currentLayout.sectionConfigs
-        
-        for relatedSection in relatedSections {
-            let sectionWindow = relatedSection.sectionWindow
-            guard let sectionConfig = sectionConfigs[relatedSection.sectionWindow.number]
-            else { continue }
-            
-            let newSectionConfig = sectionConfig.getUpdated(for: sectionWindow.window,
-                                                            on: focusedScreen)
-            
-            userLayouts.currentLayout.sectionConfigs[relatedSection.sectionWindow.number] = newSectionConfig
-            sectionWindow.reset(sectionConfig: newSectionConfig)
-        }
-        
+        layout.sectionConfigs = configs
         userLayouts.save()
 
-        // Use the just-saved targets even if the last drag task was cancelled.
-        let layoutName = userLayouts.currentLayoutName
         let placed = PlacedWindows.windows
-        for relatedSection in relatedSections {
-            let number = relatedSection.sectionWindow.number
-            guard let config = userLayouts.currentLayout.sectionConfigs[number] else { continue }
+        let layoutName = layout.name
+        for related in relatedSections {
+            let number = related.sectionWindow.number
+            guard let config = configs[number] else { continue }
+            related.sectionWindow.reset(sectionConfig: config)
             for (windowId, sectionNumber) in placed where sectionNumber == number {
                 guard PlacedWindows.canLinkedResize(windowId: windowId),
                       PlacedWindows.layouts[windowId] == layoutName,
                       let element = assignedWindowElement(windowId: windowId),
                       let screenNumber = PlacedWindows.screens[windowId],
                       let workspaceNumber = PlacedWindows.workspaces[windowId],
-                      let screen = resolveScreen(screenNumber: screenNumber) else { continue }
-                snapAssignedWindow(element: element, windowId: windowId, target: config.getAXRect(on: screen),
+                      let targetScreen = resolveScreen(screenNumber: screenNumber) else { continue }
+                snapAssignedWindow(element: element, windowId: windowId, target: config.getAXRect(on: targetScreen),
                                    screenNumber: screenNumber, workspaceNumber: workspaceNumber,
                                    layoutName: layoutName, sectionNumber: number)
             }
@@ -1866,81 +1908,64 @@ class SnapResizer: NSWindow {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        draggedOnce = true
-        
-        guard let focusedScreen = getFocusedScreen() else { return }
-        let focusedScreenNumber = getScreenNumber(screen: focusedScreen)
-        
-        debugLog("SnapResizer.mouseDragged(): focusedScreen: \(focusedScreen), number: \(getScreenNumber(screen: focusedScreen) ?? -1)")
-        
-        resizerX += event.deltaX
-        resizerY -= event.deltaY
+        guard let session = resizeSession else { return }
+        guard let (layout, screen) = validResizeContext() else {
+            resizeLayout?.materializedLayoutWindow?.hide()
+            finishResizeSession()
+            return
+        }
+        let horizontalAxis = mode == .vertical
+        let growing = relatedSections.filter { horizontalAxis ? $0.direction == .left : $0.direction == .bottom }
+        let shrinking = relatedSections.filter { horizontalAxis ? $0.direction == .right : $0.direction == .top }
+        guard growing.count + shrinking.count == relatedSections.count else { return }
+        let dimension: (RelatedSection) -> CGFloat = {
+            horizontalAxis ? $0.sectionWindow.window.frame.width : $0.sectionWindow.window.frame.height
+        }
+        guard let delta = SnapFitPolicy.linkedResizeDelta(
+            requested: horizontalAxis ? event.deltaX : -event.deltaY,
+            growing: growing.map(dimension), shrinking: shrinking.map(dimension)),
+            delta != 0 else { return }
 
-        if mode == .vertical {
+        draggedOnce = true
+        if horizontalAxis {
+            resizerX += delta
             setFrameOrigin(NSPoint(x: resizerX, y: frame.origin.y))
         } else {
+            resizerY += delta
             setFrameOrigin(NSPoint(x: frame.origin.x, y: resizerY))
         }
-
-        for relatedSection in relatedSections {
-            var sectionFrame = relatedSection.sectionWindow.window.frame
-            
-            switch relatedSection.direction {
-            case .left:
-                let newWidth = max(0, sectionFrame.width + event.deltaX)
-                sectionFrame.size.width = newWidth
-                break
-                
-            case .right:
-                let newX = sectionFrame.origin.x + event.deltaX
-                let newWidth = max(0, sectionFrame.width - event.deltaX)
-                sectionFrame.origin.x = newX
-                sectionFrame.size.width = newWidth
-                break
-                
-            case .top:
-                let newY = sectionFrame.origin.y - event.deltaY
-                let newHeight = max(0, sectionFrame.size.height + event.deltaY)
-                sectionFrame.origin.y = newY
-                sectionFrame.size.height = newHeight
-                break
-                
-            case .bottom:
-                let newHeight = max(0, sectionFrame.size.height - event.deltaY)
-                sectionFrame.size.height = newHeight
-                break
+        for related in relatedSections {
+            var rect = related.sectionWindow.window.frame
+            switch related.direction {
+            case .left: rect.size.width += delta
+            case .right: rect.origin.x += delta; rect.size.width -= delta
+            case .top: rect.origin.y += delta; rect.size.height -= delta
+            case .bottom: rect.size.height += delta
             }
-            
-            relatedSection.sectionWindow.window.setFrame(sectionFrame, display: true, animate: false)
+            related.sectionWindow.window.setFrame(rect, display: true, animate: false)
         }
-        
-        resizeTask?.cancel()
-        
-        resizeTask = DispatchWorkItem {
-            guard isSnapResizing else { return }
-            for relatedSection in self.relatedSections {
-                for (windowId, sectionNumber) in PlacedWindows.windows {
-                    guard PlacedWindows.canLinkedResize(windowId: windowId),
-                          let element = assignedWindowElement(windowId: windowId) else { continue }
-                    
-                    let sectionWindow = relatedSection.sectionWindow
-                    
-                    if sectionWindow.number != sectionNumber { continue }
-                    if PlacedWindows.layouts[windowId] != relatedSection.sectionWindow.layoutWindow.name { continue }
-                    
-                    guard let screenNumber = PlacedWindows.screens[windowId] else { continue }
 
-                    debugLog("resizerTask: screenNumber: \(screenNumber), focusedScreenNumber: \(focusedScreenNumber ?? -1)")
-                    
-                    guard let screen = resolveScreen(screenNumber: screenNumber) else { continue }
-                    let config = sectionWindow.sectionConfig.getUpdated(for: sectionWindow.window, on: focusedScreen)
-                    guard let target = SnapFitPolicy.usableTarget(config.getAXRect(on: screen), within: visibleAXRect(on: screen)) else { continue }
+        resizeTask?.cancel()
+        resizeTask = DispatchWorkItem { [weak self] in
+            guard let self, isSnapResizing, self.resizeSession == session,
+                  self.validResizeContext() != nil else { return }
+            for related in self.relatedSections {
+                let section = related.sectionWindow
+                let config = section.sectionConfig.getUpdated(for: section.window, on: screen)
+                for (windowId, sectionNumber) in PlacedWindows.windows {
+                    guard sectionNumber == section.number,
+                          PlacedWindows.layouts[windowId] == layout.name,
+                          PlacedWindows.canLinkedResize(windowId: windowId),
+                          let screenNumber = PlacedWindows.screens[windowId],
+                          let targetScreen = resolveScreen(screenNumber: screenNumber),
+                          let target = SnapFitPolicy.usableTarget(config.getAXRect(on: targetScreen), within: visibleAXRect(on: targetScreen)),
+                          let element = assignedWindowElement(windowId: windowId) else { continue }
+                    self.liveResizedIDs.insert(windowId)
                     PlacedWindows.fitResults[windowId] = .pending
                     resizeAndMoveWindow(element: element, newPosition: target.origin, newSize: target.size, retries: 1)
                 }
             }
         }
-        
         if let resizeTask {
             DispatchQueue.main.asyncAfter(deadline: .now() + resizeDelay, execute: resizeTask)
         }
