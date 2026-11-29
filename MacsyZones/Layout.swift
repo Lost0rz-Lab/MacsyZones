@@ -1204,10 +1204,16 @@ class LayoutWindow: ObservableObject {
         for (key, snapResizer) in activeSnapResizers {
             if !newActiveKeys.contains(key) {
                 snapResizer.retire()
+            } else if !snapResizer.isVisible {
+                snapResizer.alphaValue = 1
+                snapResizer.orderFront(nil)
             }
         }
         
         activeSnapResizers = activeSnapResizers.filter { newActiveKeys.contains($0.key) }
+        for resizer in sectionResizers where !activeSnapResizers.values.contains(where: { $0 === resizer }) {
+            resizer.retire()
+        }
         sectionResizers = sectionResizers.filter { resizer in
             activeSnapResizers.values.contains(where: { $0 === resizer })
         }

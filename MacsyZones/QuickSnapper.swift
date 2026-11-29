@@ -207,26 +207,16 @@ struct QuickSnapperView: View {
     }
     
     private func onSelect(index: Int) {
-        if windows.count == 0 { return }
-        guard let element = windows[index].element else { return }
-        
-        var pid: pid_t = 0
-        AXUIElementGetPid(element, &pid)
-        
-        if let app = NSRunningApplication(processIdentifier: pid) {
+        guard quickSnapper.isOpen, windows.indices.contains(index),
+              let element = windows[index].element,
+              let identity = SnapWindowIdentity(element),
+              identity.windowId == windows[index].windowId,
+              let fresh = identity.refresh() else { return }
+        if let app = NSRunningApplication(processIdentifier: identity.pid) {
             app.activate()
-            AXUIElementPerformAction(element, kAXRaiseAction as CFString)
+            AXUIElementPerformAction(fresh, kAXRaiseAction as CFString)
         }
-        
-        NSApp.activate(ignoringOtherApps: true)
-        quickSnapper.panel.makeKey()
-        quickSnapper.panel.orderFront(nil)
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) {
-            NSApp.activate(ignoringOtherApps: true)
-            quickSnapper.panel.makeKey()
-            quickSnapper.panel.orderFront(nil)
-        }
+        quickSnapper.refocusAfterSnap()
     }
 }
 

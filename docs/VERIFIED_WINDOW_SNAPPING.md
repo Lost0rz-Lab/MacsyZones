@@ -61,3 +61,5 @@ The global editing coordinator retains a weak reference to its originating overl
 
 ## C02/C03 lifecycle closure
 QuickSnap refocus is tied to panel generation and fresh window identity. Section disposal clears hosting views, delegates, child relationships and weak owner links; layout deletion removes monitor and editor hosting references explicitly. Retired resizers close synchronously before tracking is removed; duplicate retirement is harmless. Failed desktop preference writes restore the serialized cache and report missing screen context. Persistent desktop preferences intentionally remain keyed by display UUID plus desktop ordinal for compatibility across login/reboot; runtime AX operations use ManagedSpaceID. Desktop reordering therefore follows ordinal, not a guaranteed persistent private Space identity. Native GUI and integration validation remain pending.
+
+QuickSnap list selection also validates bounds and fresh window identity and shares the panel generation-gated refocus. Hidden tracked hover resizers can be shown again; nontracked controls are retired before removal.
