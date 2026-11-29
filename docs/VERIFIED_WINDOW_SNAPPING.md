@@ -72,3 +72,6 @@ Observer entries retain their originating running application; retries, activati
 
 ## D-WP03 regression and build gate
 QuickSnapper extraction now includes the production refocusAfterSnap method, with four new assertions for active delivery, close-before-delivery, closed invocation and close/reopen generation. Hidden window start/retry scenarios were added to assignment coverage (26 scenarios). Both directions of hover geometry reject invalid projected frames. Before merge, run the actual checkout test scripts and full native Xcode build; Linux fragment checks alone are not acceptance. No automated workflow triggered by this change.
+
+## Native acceptance bootstrap
+The repository previously had no workflow. `.github/workflows/macos-acceptance.yml` runs both an unsigned Debug Xcode build (including bundle localization checks) and all six existing source regression entry points on GitHub-hosted macOS for every PR update, including Draft. Both jobs verify the checked-out PR head. This is a temporary full-check bootstrap gate, not a trusted-base Engineering Governance router, signed release, or actual GUI acceptance. No secrets, publishing, self-hosted runner or write token is needed. Runner image/toolchain are recorded in logs. Any failure blocks acceptance; successful build alone does not establish actual AX/Space behavior.
