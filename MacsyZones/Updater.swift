@@ -236,8 +236,8 @@ class GitHubUpdater {
                 alert.window.level = .floating
                 alert.alertStyle = .informational
                 alert.messageText = "MacsyZones"
-                alert.informativeText = NSLocalizedString("An update will now start. The app will restart automatically.", comment: "Alert")
-                alert.addButton(withTitle: NSLocalizedString("OK", comment: "Alert button"))
+                alert.informativeText = AppLanguage.localized("An update will now start. The app will restart automatically.", comment: "Alert")
+                alert.addButton(withTitle: AppLanguage.localized("OK", comment: "Alert button"))
                 
                 alert.window.makeKeyAndOrderFront(nil)
                 NSApplication.shared.activate(ignoringOtherApps: true)

@@ -99,38 +99,38 @@ struct OnboardingView: View {
     
     private let pages: [OnboardingPage] = [
         OnboardingPage(
-            title: NSLocalizedString("onboarding.welcome.title", comment: "Onboarding title"),
-            description: NSLocalizedString("onboarding.welcome.description", comment: "Onboarding instructions"),
+            title: AppLanguage.localized("onboarding.welcome.title", comment: "Onboarding title"),
+            description: AppLanguage.localized("onboarding.welcome.description", comment: "Onboarding instructions"),
             video: "MacsyZones Onboarding Welcome",
             icon: NSImage(named: "MenuBarIcon")
         ),
         OnboardingPage(
-            title: NSLocalizedString("onboarding.snap.title", comment: "Onboarding title"),
-            description: NSLocalizedString("onboarding.snap.description", comment: "Onboarding instructions"),
+            title: AppLanguage.localized("onboarding.snap.title", comment: "Onboarding title"),
+            description: AppLanguage.localized("onboarding.snap.description", comment: "Onboarding instructions"),
             video: "MacsyZones Onboarding Snap",
             icon: NSImage(systemSymbolName: "rectangle.on.rectangle.angled", accessibilityDescription: nil)
         ),
         OnboardingPage(
-            title: NSLocalizedString("onboarding.layouts.title", comment: "Onboarding title"),
-            description: NSLocalizedString("onboarding.layouts.description", comment: "Onboarding instructions"),
+            title: AppLanguage.localized("onboarding.layouts.title", comment: "Onboarding title"),
+            description: AppLanguage.localized("onboarding.layouts.description", comment: "Onboarding instructions"),
             video: "MacsyZones Onboarding Layout Editor",
             icon: NSImage(systemSymbolName: "square.grid.3x3", accessibilityDescription: nil)
         ),
         OnboardingPage(
-            title: NSLocalizedString("onboarding.shake.title", comment: "Onboarding title"),
-            description: NSLocalizedString("onboarding.shake.description", comment: "Onboarding instructions"),
+            title: AppLanguage.localized("onboarding.shake.title", comment: "Onboarding title"),
+            description: AppLanguage.localized("onboarding.shake.description", comment: "Onboarding instructions"),
             video: "MacsyZones Onboarding Shake to Snap",
             icon: NSImage(systemSymbolName: "hand.raised.fill", accessibilityDescription: nil)
         ),
         OnboardingPage(
-            title: NSLocalizedString("onboarding.resize.title", comment: "Onboarding title"),
-            description: NSLocalizedString("onboarding.resize.description", comment: "Onboarding instructions"),
+            title: AppLanguage.localized("onboarding.resize.title", comment: "Onboarding title"),
+            description: AppLanguage.localized("onboarding.resize.description", comment: "Onboarding instructions"),
             video: "MacsyZones Onboarding Snap Resize",
             icon: NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)
         ),
         OnboardingPage(
-            title: NSLocalizedString("onboarding.quick.title", comment: "Onboarding title"),
-            description: NSLocalizedString("onboarding.quick.description", comment: "Onboarding instructions"),
+            title: AppLanguage.localized("onboarding.quick.title", comment: "Onboarding title"),
+            description: AppLanguage.localized("onboarding.quick.description", comment: "Onboarding instructions"),
             video: "MacsyZones Onboarding Quick Snapper",
             icon: NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: nil)
         )
@@ -146,10 +146,10 @@ struct OnboardingView: View {
                         .frame(width: 40, height: 40)
                     
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Getting started to MacsyZones")
+                        Text(verbatim: AppLanguage.localized("Getting started to MacsyZones"))
                             .font(.title2)
                             .fontWeight(.bold)
-                        Text("Step \(currentPage + 1) of \(pages.count)")
+                        Text(verbatim: AppLanguage.formatted("Step %lld of %lld", Int64(currentPage + 1), Int64(pages.count)))
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -161,7 +161,7 @@ struct OnboardingView: View {
                     completeOnboarding()
                 }) {
                     HStack(spacing: 6) {
-                        Text("Skip")
+                        Text(verbatim: AppLanguage.localized("Skip"))
                             .font(.subheadline)
                             .fontWeight(.medium)
                     }
@@ -174,7 +174,7 @@ struct OnboardingView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .help("Skip onboarding")
+                .help(AppLanguage.localized("Skip onboarding"))
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 10)
@@ -268,7 +268,7 @@ struct OnboardingView: View {
                             Image(systemName: "chevron.left.circle.fill")
                                 .font(.system(size: 16, weight: .medium))
                                 .symbolRenderingMode(.hierarchical)
-                            Text("Previous")
+                            Text(verbatim: AppLanguage.localized("Previous"))
                                 .fontWeight(.medium)
                         }
                         .frame(maxWidth: .infinity)
@@ -310,7 +310,7 @@ struct OnboardingView: View {
                         }
                     }) {
                         HStack(spacing: 8) {
-                            Text("Next")
+                            Text(verbatim: AppLanguage.localized("Next"))
                                 .fontWeight(.semibold)
                             Image(systemName: "chevron.right.circle.fill")
                                 .font(.system(size: 16, weight: .medium))
@@ -340,7 +340,7 @@ struct OnboardingView: View {
                             Image(systemName: "sparkles")
                                 .font(.system(size: 16, weight: .medium))
                                 .symbolRenderingMode(.hierarchical)
-                            Text("Get Started")
+                            Text(verbatim: AppLanguage.localized("Get Started"))
                                 .fontWeight(.semibold)
                             Image(systemName: "arrow.right.circle.fill")
                                 .font(.system(size: 16, weight: .medium))
@@ -489,7 +489,7 @@ struct OnboardingPageView: View {
                                 .foregroundStyle(Color.accentColor.opacity(0.6))
                                 .symbolRenderingMode(.hierarchical)
                                 .padding(.bottom, 20)
-                            Text("Let's learn how to use MacsyZones")
+                            Text(verbatim: AppLanguage.localized("Let's learn how to use MacsyZones"))
                                 .font(.title2)
                                 .fontWeight(.bold)
                                 .foregroundStyle(Color.accentColor.opacity(0.6))
@@ -560,7 +560,7 @@ private var onboardingWindow: NSWindow?
 @available(macOS 12.0, *)
 func showOnboarding() {
     let window = NSWindow()
-    window.title = NSLocalizedString("onboarding.welcome.title", comment: "Onboarding window title")
+    window.title = AppLanguage.localized("onboarding.welcome.title", comment: "Onboarding window title")
     window.styleMask = [.titled, .closable, .fullSizeContentView]
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden

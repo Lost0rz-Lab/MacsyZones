@@ -40,15 +40,19 @@ popover = (app / "Popover.swift").read_text(encoding="utf-8")
 assert not re.search(r"^\s*checkUpdateState\(\)\s*$", main, re.MULTILINE), "Automatic startup update enabled"
 assert "updater.checkForUpdates()" not in popover, "Automatic update from menu enabled"
 assert "https://github.com/Lost0rz-Lab/MacsyZones/releases" in popover
-assert 'Picker("Language", selection:' in popover
+assert 'Picker(AppLanguage.localized("Language"), selection:' in popover
+assert 'AppLanguage.localized("help.layouts")' in popover
+assert 'AppLanguage.localized("help.snap")' in popover
+for filename in ("Popover.swift", "Layout.swift", "Onboarding.swift", "QuickSnapper.swift", "App.swift", "Switcher.swift", "Updater.swift", "Info.swift"):
+    source = (app / filename).read_text(encoding="utf-8")
+    assert "NSLocalizedString(" not in source, f"Bypassed selected app language: {filename}"
 assert 'language.save()' in popover
 assert 'AppLanguage.current()' in popover
 for key in ("Language", "Follow System", "Language changes take effect after quitting and reopening MacsyZones."):
     assert key in en and key in zh
-if len(sys.argv) == 1:
-    language_source = (app / "AppLanguage.swift").read_text(encoding="utf-8")
-    language_tests = (root / "scripts/tests/language-assertions.swift").read_text(encoding="utf-8")
-    subprocess.run(["swift", "-"], input=language_source + "\n" + language_tests, text=True, check=True)
+language_source = (app / "AppLanguage.swift").read_text(encoding="utf-8")
+language_tests = (root / "scripts/tests/language-assertions.swift").read_text(encoding="utf-8")
+subprocess.run(["swift", "-"] + sys.argv[1:], input=language_source + "\n" + language_tests, text=True, check=True)
 project = (root / "MacsyZones.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
 assert '"zh-Hans",' in project
 if len(sys.argv) > 1:

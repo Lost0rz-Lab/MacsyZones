@@ -130,7 +130,7 @@ struct QuickSnapperView: View {
                     }
                     
                     Label {
-                        Text("Backspace")
+                        Text(verbatim: AppLanguage.localized("Backspace"))
                             .font(.system(size: 12, weight: .medium))
                     } icon: {
                         Image(systemName: "arrow.uturn.backward")
@@ -142,7 +142,7 @@ struct QuickSnapperView: View {
             .padding(.horizontal)
             
             if windows.count == 0 {
-                Text("Nothing to snap").frame(maxWidth: .infinity,
+                Text(verbatim: AppLanguage.localized("Nothing to snap")).frame(maxWidth: .infinity,
                                               minHeight: 100,
                                               alignment: .center)
             } else {
@@ -190,7 +190,7 @@ struct QuickSnapperView: View {
             }) {
                 HStack {
                     Image(systemName: "checkmark")
-                    Text("Done")
+                    Text(verbatim: AppLanguage.localized("Done"))
                 }
             }
         }

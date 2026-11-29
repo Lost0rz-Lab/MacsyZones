@@ -105,22 +105,22 @@ enum PositioningPreset: Hashable {
     
     var tooltip: String {
         switch self {
-        case .leftHalf: return NSLocalizedString("Left Half", comment: "Positioning preset")
-        case .rightHalf: return NSLocalizedString("Right Half", comment: "Positioning preset")
-        case .topHalf: return NSLocalizedString("Top Half", comment: "Positioning preset")
-        case .bottomHalf: return NSLocalizedString("Bottom Half", comment: "Positioning preset")
-        case .topLeft: return NSLocalizedString("Top Left Quarter", comment: "Positioning preset")
-        case .topRight: return NSLocalizedString("Top Right Quarter", comment: "Positioning preset")
-        case .bottomLeft: return NSLocalizedString("Bottom Left Quarter", comment: "Positioning preset")
-        case .bottomRight: return NSLocalizedString("Bottom Right Quarter", comment: "Positioning preset")
-        case .leftThird: return NSLocalizedString("Left Third", comment: "Positioning preset")
-        case .centerThirdVertical: return NSLocalizedString("Center Third (Vertical)", comment: "Positioning preset")
-        case .rightThird: return NSLocalizedString("Right Third", comment: "Positioning preset")
-        case .topThird: return NSLocalizedString("Top Third", comment: "Positioning preset")
-        case .centerThirdHorizontal: return NSLocalizedString("Center Third (Horizontal)", comment: "Positioning preset")
-        case .bottomThird: return NSLocalizedString("Bottom Third", comment: "Positioning preset")
-        case .center: return NSLocalizedString("Center", comment: "Positioning preset")
-        case .fullScreen: return NSLocalizedString("Full Screen", comment: "Positioning preset")
+        case .leftHalf: return AppLanguage.localized("Left Half", comment: "Positioning preset")
+        case .rightHalf: return AppLanguage.localized("Right Half", comment: "Positioning preset")
+        case .topHalf: return AppLanguage.localized("Top Half", comment: "Positioning preset")
+        case .bottomHalf: return AppLanguage.localized("Bottom Half", comment: "Positioning preset")
+        case .topLeft: return AppLanguage.localized("Top Left Quarter", comment: "Positioning preset")
+        case .topRight: return AppLanguage.localized("Top Right Quarter", comment: "Positioning preset")
+        case .bottomLeft: return AppLanguage.localized("Bottom Left Quarter", comment: "Positioning preset")
+        case .bottomRight: return AppLanguage.localized("Bottom Right Quarter", comment: "Positioning preset")
+        case .leftThird: return AppLanguage.localized("Left Third", comment: "Positioning preset")
+        case .centerThirdVertical: return AppLanguage.localized("Center Third (Vertical)", comment: "Positioning preset")
+        case .rightThird: return AppLanguage.localized("Right Third", comment: "Positioning preset")
+        case .topThird: return AppLanguage.localized("Top Third", comment: "Positioning preset")
+        case .centerThirdHorizontal: return AppLanguage.localized("Center Third (Horizontal)", comment: "Positioning preset")
+        case .bottomThird: return AppLanguage.localized("Bottom Third", comment: "Positioning preset")
+        case .center: return AppLanguage.localized("Center", comment: "Positioning preset")
+        case .fullScreen: return AppLanguage.localized("Full Screen", comment: "Positioning preset")
         }
     }
     
@@ -453,13 +453,13 @@ struct ScreenChangeWarningView: View {
                 .foregroundColor(.accentColor)
             
             VStack(alignment: .center, spacing: 2) {
-                Text("Layout Design")
+                Text(verbatim: AppLanguage.localized("Layout Design"))
                     .lineSpacing(6)
                     .font(.title2)
                 
                 Spacer().frame(height: 16)
                 
-                Text("A layout can be designed on one screen.")
+                Text(verbatim: AppLanguage.localized("A layout can be designed on one screen."))
                     .font(.system(size: 13))
                     .lineSpacing(5)
                     .multilineTextAlignment(.center)
@@ -467,7 +467,7 @@ struct ScreenChangeWarningView: View {
                 
                 Spacer().frame(height: 8)
                 
-                Text("You can select your preferred layouts for each screen and workspace.")
+                Text(verbatim: AppLanguage.localized("You can select your preferred layouts for each screen and workspace."))
                     .font(.system(size: 13))
                     .lineSpacing(5)
                     .multilineTextAlignment(.center)
@@ -480,7 +480,7 @@ struct ScreenChangeWarningView: View {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "info.circle.fill")
                             .foregroundColor(.accentColor)
-                        Text("Tip: Design different layouts for each screen and workspace for your workflow.")
+                        Text(verbatim: AppLanguage.localized("Tip: Design different layouts for each screen and workspace for your workflow."))
                             .font(.system(size: 12))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -494,7 +494,7 @@ struct ScreenChangeWarningView: View {
                 Button(action: {
                     onDismiss?()
                 }) {
-                    Text("Got It")
+                    Text(verbatim: AppLanguage.localized("Got It"))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                         .background(Color.accentColor)
@@ -825,7 +825,7 @@ struct EditorBarView: View {
             }) {
                 HStack {
                     Image(systemName: "plus")
-                    Text("New Zone")
+                    Text(verbatim: AppLanguage.localized("New Zone"))
                 }
             }
             .frame(maxHeight: .infinity)
@@ -839,7 +839,7 @@ struct EditorBarView: View {
                         Image(nsImage: image)
                             .renderingMode(.template)
                     }
-                    Text("Add Smart Gap")
+                    Text(verbatim: AppLanguage.localized("Add Smart Gap"))
                 }
             }
             .frame(maxHeight: .infinity)
@@ -849,7 +849,7 @@ struct EditorBarView: View {
             Button(action: onSave) {
                 HStack {
                     Image(systemName: "checkmark")
-                    Text("Save")
+                    Text(verbatim: AppLanguage.localized("Save"))
                 }
             }
             .frame(maxHeight: .infinity)
@@ -858,7 +858,7 @@ struct EditorBarView: View {
             Button(action: onCancel) {
                 HStack {
                     Image(systemName: "xmark")
-                    Text("Cancel")
+                    Text(verbatim: AppLanguage.localized("Cancel"))
                 }
             }
             .frame(maxHeight: .infinity)

@@ -27,13 +27,13 @@ struct AccessibilityPermissionView: View {
                     .frame(width: 75, height: 75)
                 
                 VStack(alignment: .center, spacing: 2) {
-                    Text("Accessibility Permissions Required")
+                    Text(verbatim: AppLanguage.localized("Accessibility Permissions Required"))
                         .lineSpacing(6)
                         .font(.title)
                     
                     Spacer().frame(height: 26)
                     
-                    Text("MacsyZones needs accessibility permissions to work. Please follow these steps:")
+                    Text(verbatim: AppLanguage.localized("MacsyZones needs accessibility permissions to work. Please follow these steps:"))
                         .font(.system(size: 13))
                         .lineSpacing(5)
                         .multilineTextAlignment(.center)
@@ -45,14 +45,14 @@ struct AccessibilityPermissionView: View {
                             Text("1.")
                                 .fontWeight(.bold)
                                 .foregroundColor(.blue)
-                            Text("Open System Settings")
+                            Text(verbatim: AppLanguage.localized("Open System Settings"))
                         }
                         
                         HStack {
                             Text("2.")
                                 .fontWeight(.bold)
                                 .foregroundColor(.blue)
-                            Text("Go to Privacy & Security → Accessibility")
+                            Text(verbatim: AppLanguage.localized("Go to Privacy & Security → Accessibility"))
                         }
                         
                         Button(action: {
@@ -69,13 +69,13 @@ struct AccessibilityPermissionView: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .help("Click to enlarge")
+                        .help(AppLanguage.localized("Click to enlarge"))
                         
                         HStack {
                             Text("3.")
                                 .fontWeight(.bold)
                                 .foregroundColor(.blue)
-                            Text("Enable MacsyZones")
+                            Text(verbatim: AppLanguage.localized("Enable MacsyZones"))
                         }
                         
                         Button(action: {
@@ -92,7 +92,7 @@ struct AccessibilityPermissionView: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .help("Click to enlarge")
+                        .help(AppLanguage.localized("Click to enlarge"))
                     }
                     .font(.system(size: 12))
                     .padding()
@@ -105,7 +105,7 @@ struct AccessibilityPermissionView: View {
                         Button(action: {
                             onCancel?()
                         }) {
-                            Text("Cancel")
+                            Text(verbatim: AppLanguage.localized("Cancel"))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
                                 .background(Color.gray.opacity(0.2))
@@ -116,7 +116,7 @@ struct AccessibilityPermissionView: View {
                         Button(action: {
                             onRestart?()
                         }) {
-                            Text("Restart App")
+                            Text(verbatim: AppLanguage.localized("Restart App"))
                                 .fontWeight(.bold)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
@@ -129,7 +129,7 @@ struct AccessibilityPermissionView: View {
                     
                     Spacer().frame(height: 26)
                     
-                    Text("After enabling accessibility permissions, restart MacsyZones to continue.")
+                    Text(verbatim: AppLanguage.localized("After enabling accessibility permissions, restart MacsyZones to continue."))
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -266,14 +266,14 @@ struct UpdateFailedView: View {
                 .frame(width: 75, height: 75)
             
             VStack(alignment: .center, spacing: 2) {
-                Text("Update Failed")
+                Text(verbatim: AppLanguage.localized("Update Failed"))
                     .lineSpacing(6)
                     .font(.title)
                     .foregroundColor(.orange)
                 
                 Spacer().frame(height: 26)
                 
-                Text("Auto-update was unsuccessful.")
+                Text(verbatim: AppLanguage.localized("Auto-update was unsuccessful."))
                     .font(.system(size: 13))
                     .lineSpacing(5)
                     .multilineTextAlignment(.center)
@@ -284,14 +284,14 @@ struct UpdateFailedView: View {
                     HStack {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundColor(.orange)
-                        Text("Please download and install the latest version manually.")
+                        Text(verbatim: AppLanguage.localized("Please download and install the latest version manually."))
                             .font(.system(size: 12))
                     }
                     
                     HStack {
                         Image(systemName: "arrow.down.circle.fill")
                             .foregroundColor(.blue)
-                        Text("Visit the Releases page to get the latest version.")
+                        Text(verbatim: AppLanguage.localized("Visit the Releases page to get the latest version."))
                             .font(.system(size: 12))
                     }
                 }
@@ -309,7 +309,7 @@ struct UpdateFailedView: View {
                     }) {
                         HStack {
                             Image(systemName: "safari")
-                            Text("Download Latest Version")
+                            Text(verbatim: AppLanguage.localized("Download Latest Version"))
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
@@ -322,7 +322,7 @@ struct UpdateFailedView: View {
                     Button(action: {
                         onDismiss?()
                     }) {
-                        Text("Continue with Current Version")
+                        Text(verbatim: AppLanguage.localized("Continue with Current Version"))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                             .background(Color.gray.opacity(0.2))
@@ -333,7 +333,7 @@ struct UpdateFailedView: View {
                 
                 Spacer().frame(height: 20)
                 
-                Text("You can continue using the current version of MacsyZones.")
+                Text(verbatim: AppLanguage.localized("You can continue using the current version of MacsyZones."))
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
