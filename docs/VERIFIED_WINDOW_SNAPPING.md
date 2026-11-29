@@ -52,3 +52,6 @@ Explicit create/duplicate persist the layout before saving preferences; rename/d
 
 ## Persistence closure
 Rename/delete now stage both versioned layout and desktop preference snapshots in a durable atomic journal, replay both files idempotently, and remove the journal only after both writes succeed. A post-intent replay failure keeps the new snapshot authoritative and blocks subsequent writes until recovery succeeds. Both file readers consult pending intent. Zone editor stages numbered geometry, persists before mutating live layout or assignment maps, and retains draft on write failure. Creation/duplication keep ordered single-file writes (a failed preference write cannot point to an absent layout). Full macOS integration remains pending.
+
+## Persistence and scope regression coverage
+Added a standalone production journal extraction runner `bash scripts/check_layout_journal.sh` with 12 filesystem assertions covering pre-intent failure, partial materialization, logical reads, blocked overwrite, replay, normal commit and corrupt journal. The coordinator extraction now includes actual scope/cycling methods with deterministic visibility stubs; two new assignment scenarios cover mismatched display/Space, hidden or moved windows and cycling exclusion. These are not AppKit integration tests.

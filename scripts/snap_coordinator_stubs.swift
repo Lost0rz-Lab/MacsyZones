@@ -132,3 +132,18 @@ final class SpaceLayoutPreferences {
     static var context: (number: Int, id: UInt64)? = (1, 101)
     static func getSpaceContext(on screen: NSScreen) -> (number: Int, id: UInt64)? { context }
 }
+
+struct CGWindowListOption: OptionSet {
+    let rawValue: Int
+    static let optionOnScreenOnly = Self(rawValue: 1)
+    static let excludeDesktopElements = Self(rawValue: 2)
+}
+let kCGNullWindowID: UInt32 = 0
+let kCGWindowNumber = "number"
+let kCGWindowOwnerPID = "pid"
+var hiddenWindowIDs: Set<UInt32> = []
+func CGWindowListCopyWindowInfo(_ options: CGWindowListOption, _ id: UInt32) -> [[String: Any]]? {
+    fakeWindows.filter { $0.alive && !hiddenWindowIDs.contains($0.id) }.map {
+        [kCGWindowNumber: $0.id, kCGWindowOwnerPID: $0.pid]
+    }
+}
