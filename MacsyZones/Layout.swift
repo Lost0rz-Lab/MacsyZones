@@ -904,10 +904,10 @@ class LayoutWindow: ObservableObject {
     @Published var zoneLayoutVersion: Int = 0
 
     var nextNumber: Int {
-        if unsavedNewSectionConfigs.count > 0 {
-            return (unsavedNewSectionConfigs.values.compactMap { $0.number ?? 0 }.max() ?? 0) + 1
-        }
-        return (sectionConfigs.values.compactMap { $0.number ?? 0 }.max() ?? 0) + 1
+        // Never recycle a committed zone's number during the same edit.
+        let occupied = Array(sectionConfigs.keys) + Array(unsavedNewSectionConfigs.keys)
+            + unsavedRemovedSectionWindows.map { $0.number }
+        return (occupied.max() ?? 0) + 1
     }
     
     var isShown = false
@@ -1416,7 +1416,10 @@ class LayoutWindow: ObservableObject {
         }
         
         // Preserve surviving zone identity before reArrange renumbers it.
-        let sectionMapping = Dictionary(uniqueKeysWithValues: sectionConfigs.keys.sorted().enumerated().map { ($0.element, $0.offset + 1) })
+        let removedNumbers = Set(unsavedRemovedSectionWindows.map { $0.number })
+        let sectionMapping = Dictionary(uniqueKeysWithValues: sectionConfigs.keys.sorted().enumerated()
+            .filter { !removedNumbers.contains($0.element) }
+            .map { ($0.element, $0.offset + 1) })
         userLayouts.layouts[name]?.sectionConfigs = sectionConfigs
         reconcileLayoutAssignments(layoutName: name, sectionMapping: sectionMapping)
         

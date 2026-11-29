@@ -12,3 +12,5 @@ Run scripts/check_snap_fit_policy.sh and scripts/check_snap_coordinator.sh. The 
 
 ## Layout and restore lifecycle
 Layout save remaps surviving section numbers before renumbering and detaches deleted zones. Rename migrates membership; deletion retains recovery ownership without membership. Restore has a separate restoring status and is excluded from linked resizing; layout edits do not cancel restoration. A resize notification invalidates stale measured fit without writing geometry. Optional resize notification registration must not disable move/destroy observation. Apps lacking resize notifications still require real GUI validation.
+
+Zone numbers are reserved for the duration of an edit (including deleted committed zones), so delete-and-add cannot accidentally transfer old membership to a new zone. Surviving members are conservatively invalidated after a geometry edit until the next verified adjustment.

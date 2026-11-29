@@ -923,8 +923,13 @@ func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
     resizeAndMoveWindow(element: element, newPosition: goal.origin, newSize: goal.size,
                         retries: 4, isCurrent: assignmentIsCurrent) { result, resolved in
         guard PlacedWindows.ownerPIDs[windowId] == identity.pid else { return }
-        guard identity.matches(resolved), assignmentIsCurrent() else {
+        guard identity.matches(resolved) else {
             PlacedWindows.fitResults[windowId] = .failed
+            return
+        }
+        guard assignmentIsCurrent() else {
+            PlacedWindows.fitResults[windowId] = .failed
+            PlacedWindows.verifiedFrames[windowId] = VerifiedSnap.frame(resolved)
             return
         }
         PlacedWindows.elements[windowId] = resolved
