@@ -110,7 +110,7 @@ struct LayoutSwitcher: View {
         if model.layouts.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "square.stack.3d.up.slash")
-                Text("No layouts")
+                Text(verbatim: AppLanguage.localized("No layouts"))
             }
             .font(.caption)
             .foregroundColor(.secondary)

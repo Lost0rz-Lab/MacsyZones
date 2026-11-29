@@ -504,9 +504,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
             alert.window.level = .screenSaver
             alert.window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
             alert.alertStyle = .critical
-            alert.messageText = NSLocalizedString("MacsyZones is already running", comment: "Alert")
-            alert.informativeText = NSLocalizedString("Another instance of MacsyZones is already running. This instance will exit.", comment: "Alert")
-            alert.addButton(withTitle: NSLocalizedString("OK", comment: "Alert button"))
+            alert.messageText = AppLanguage.localized("MacsyZones is already running", comment: "Alert")
+            alert.informativeText = AppLanguage.localized("Another instance of MacsyZones is already running. This instance will exit.", comment: "Alert")
+            alert.addButton(withTitle: AppLanguage.localized("OK", comment: "Alert button"))
             
             alert.window.center()
             

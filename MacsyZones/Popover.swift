@@ -35,7 +35,7 @@ struct ShortcutInputView: View {
                 toggleListening()
             }) {
                 VStack {
-                    Text(isListening ? NSLocalizedString("Listening for shortcut...", comment: "") : shortcut.isEmpty ? NSLocalizedString("Click to set shortcut", comment: "") : presentingShortcut(shortcut))
+                    Text(isListening ? AppLanguage.localized("Listening for shortcut...", comment: "") : shortcut.isEmpty ? AppLanguage.localized("Click to set shortcut", comment: "") : presentingShortcut(shortcut))
                         .padding()
                         .frame(maxWidth: .infinity)
                         .cornerRadius(7)
@@ -217,7 +217,7 @@ struct Main: View {
         let level = Int((relative / CGFloat(maxSensitivty - minSensitivity)) * CGFloat(levels.count))
         let index = max(0, min(level, levels.count - 1))
         
-        return NSLocalizedString(levels[index], comment: "Shake sensitivity")
+        return AppLanguage.localized(levels[index], comment: "Shake sensitivity")
     }
     
     @State private var appLanguage = AppLanguage.current()
@@ -284,7 +284,7 @@ struct Main: View {
             .padding(.bottom, 10)
 
             VStack(alignment: .leading, spacing: 3) {
-                Picker("Language", selection: Binding(
+                Picker(AppLanguage.localized("Language"), selection: Binding(
                     get: { appLanguage },
                     set: { language in
                         guard language != appLanguage else { return }
@@ -292,13 +292,13 @@ struct Main: View {
                         appLanguage = language
                     }
                 )) {
-                    Text("Follow System").tag(AppLanguage.system)
+                    Text(verbatim: AppLanguage.localized("Follow System")).tag(AppLanguage.system)
                     Text(verbatim: "简体中文").tag(AppLanguage.simplifiedChinese)
                     Text(verbatim: "English").tag(AppLanguage.english)
                 }
                 .pickerStyle(MenuPickerStyle())
                 .accessibilityIdentifier("app-language-picker")
-                Text("Language changes take effect after quitting and reopening MacsyZones.")
+                Text(verbatim: AppLanguage.localized("Language changes take effect after quitting and reopening MacsyZones."))
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -312,7 +312,7 @@ struct Main: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Group {
                         HStack(spacing: 5) {
-                            Text("Layouts").font(.subheadline)
+                            Text(verbatim: AppLanguage.localized("Layouts")).font(.subheadline)
                             Button(action: {
                                 resetDialogs()
                                 showDialog = true
@@ -325,7 +325,7 @@ struct Main: View {
                             .buttonStyle(BorderlessButtonStyle())
                         }
                         
-                        Picker("Select Layout", selection: Binding(
+                        Picker(AppLanguage.localized("Select Layout"), selection: Binding(
                             get: { layouts.currentLayoutName },
                             set: { layouts.selectLayout($0) }
                         )) {
@@ -388,7 +388,7 @@ struct Main: View {
                                 Image(systemName: "grid")
                                     .font(.system(size: 11))
                                     .foregroundColor(.secondary)
-                                Text("Grid: \(gridConfig.rows) x \(gridConfig.columns)")
+                                Text(verbatim: AppLanguage.formatted("Grid: %lld x %lld", Int64(gridConfig.rows), Int64(gridConfig.columns)))
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -399,7 +399,7 @@ struct Main: View {
                     Divider().padding(.vertical, 2)
 
                     HStack {
-                        Toggle("Layout Switcher & Snap w/ Ease", isOn: $settings.enableLayoutSwitcher)
+                        Toggle(AppLanguage.localized("Layout Switcher & Snap w/ Ease"), isOn: $settings.enableLayoutSwitcher)
                             .toggleStyle(.checkbox)
                             .onChange(of: settings.enableLayoutSwitcher) { _ in appSettings.save() }
                         
@@ -419,7 +419,7 @@ struct Main: View {
                     
                     Group {
                         HStack(spacing: 5) {
-                            Text("Snap Key").font(.subheadline)
+                            Text(verbatim: AppLanguage.localized("Snap Key")).font(.subheadline)
                             Button(action: {
                                 resetDialogs()
                                 showDialog = true
@@ -432,19 +432,19 @@ struct Main: View {
                             .buttonStyle(BorderlessButtonStyle())
                         }
                         
-                        Picker("Snap Key", selection: $settings.snapKey) {
-                            Text("None").tag("None")
-                            Text("Shift").tag("Shift")
-                            Text("Command").tag("Command")
-                            Text("Option").tag("Option")
-                            Text("Control").tag("Control")
+                        Picker(AppLanguage.localized("Snap Key"), selection: $settings.snapKey) {
+                            Text(verbatim: AppLanguage.localized("None")).tag("None")
+                            Text(verbatim: AppLanguage.localized("Shift")).tag("Shift")
+                            Text(verbatim: AppLanguage.localized("Command")).tag("Command")
+                            Text(verbatim: AppLanguage.localized("Option")).tag("Option")
+                            Text(verbatim: AppLanguage.localized("Control")).tag("Control")
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .labelsHidden()
                         .pickerStyle(MenuPickerStyle())
                         .onChange(of: settings.snapKey) { _ in appSettings.save() }
                         
-                        Toggle("Snap with right click", isOn: $settings.snapWithRightClick)
+                        Toggle(AppLanguage.localized("Snap with right click"), isOn: $settings.snapWithRightClick)
                             .toggleStyle(.checkbox)
                             .onChange(of: settings.snapWithRightClick) { _ in appSettings.save() }
                             .padding(.top, 4)
@@ -454,7 +454,7 @@ struct Main: View {
                     
                     Group {
                         HStack(spacing: 5) {
-                            Text("Modifier Key").font(.subheadline)
+                            Text(verbatim: AppLanguage.localized("Modifier Key")).font(.subheadline)
                             Button(action: {
                                 resetDialogs()
                                 showDialog = true
@@ -467,18 +467,18 @@ struct Main: View {
                             .buttonStyle(BorderlessButtonStyle())
                         }
                         
-                        Picker("Modifier Key", selection: $settings.modifierKey) {
-                            Text("None").tag("None")
-                            Text("Command").tag("Command")
-                            Text("Option").tag("Option")
-                            Text("Control").tag("Control")
+                        Picker(AppLanguage.localized("Modifier Key"), selection: $settings.modifierKey) {
+                            Text(verbatim: AppLanguage.localized("None")).tag("None")
+                            Text(verbatim: AppLanguage.localized("Command")).tag("Command")
+                            Text(verbatim: AppLanguage.localized("Option")).tag("Option")
+                            Text(verbatim: AppLanguage.localized("Control")).tag("Control")
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .labelsHidden()
                         .pickerStyle(MenuPickerStyle())
                         .onChange(of: settings.modifierKey) { _ in appSettings.save() }
                         
-                        Text("Delay: \(String(format: "%.2f", Double(settings.modifierKeyDelay) / 1000.0))s")
+                        Text(verbatim: AppLanguage.formatted("Delay: %@s", String(format: "%.2f", Double(settings.modifierKeyDelay) / 1000.0)))
                             .font(.caption2)
                         Slider(value: Binding(
                             get: { Double(settings.modifierKeyDelay) },
@@ -491,7 +491,7 @@ struct Main: View {
                     
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 5) {
-                            Text("Window Cycling").font(.subheadline)
+                            Text(verbatim: AppLanguage.localized("Window Cycling")).font(.subheadline)
                             Button(action: {
                                 resetDialogs()
                                 showDialog = true
@@ -506,7 +506,7 @@ struct Main: View {
                         
                         VStack(alignment: .leading, spacing: 10) {
                             Group {
-                                Text("Cycle Forward").font(.caption2)
+                                Text(verbatim: AppLanguage.localized("Cycle Forward")).font(.caption2)
                                 ShortcutInputView(shortcut: $settings.cycleWindowsForwardShortcut)
                                     .onChange(of: settings.cycleWindowsForwardShortcut) { newShortcut in
                                         if #available(macOS 12.0, *) {
@@ -518,7 +518,7 @@ struct Main: View {
                             }
                             
                             Group {
-                                Text("Cycle Backward").font(.caption2)
+                                Text(verbatim: AppLanguage.localized("Cycle Backward")).font(.caption2)
                                 ShortcutInputView(shortcut: $settings.cycleWindowsBackwardShortcut)
                                     .onChange(of: settings.cycleWindowsBackwardShortcut) { newShortcut in
                                         if #available(macOS 12.0, *) {
@@ -538,7 +538,7 @@ struct Main: View {
                     VStack(alignment: .leading) {
                         VStack(alignment: .leading) {
                             HStack(spacing: 5) {
-                                Text("Quick Snapper").font(.subheadline)
+                                Text(verbatim: AppLanguage.localized("Quick Snapper")).font(.subheadline)
                                 Button(action: {
                                     resetDialogs()
                                     showDialog = true
@@ -559,7 +559,7 @@ struct Main: View {
                                     appSettings.save()
                                 }
                             
-                            Toggle("Zone layouts only", isOn: $settings.quickSnapperZoneLayoutsOnly)
+                            Toggle(AppLanguage.localized("Zone layouts only"), isOn: $settings.quickSnapperZoneLayoutsOnly)
                                 .toggleStyle(.checkbox)
                                 .padding(.top, 5)
                                 .onChange(of: settings.quickSnapperZoneLayoutsOnly) { _ in appSettings.save() }
@@ -567,12 +567,12 @@ struct Main: View {
                         
                         Divider().padding(.vertical, 2)
                         
-                        Toggle("Snap resize", isOn: $settings.snapResize)
+                        Toggle(AppLanguage.localized("Snap resize"), isOn: $settings.snapResize)
                             .toggleStyle(.checkbox)
                             .onChange(of: settings.snapResize) { _ in appSettings.save() }
                         
                         if settings.snapResize {
-                            Text("Threshold: \(Int(settings.snapResizeThreshold))px")
+                            Text(verbatim: AppLanguage.formatted("Threshold: %lldpx", Int64(settings.snapResizeThreshold)))
                                 .font(.caption2)
                                 .padding(.top, 4)
                             
@@ -582,7 +582,7 @@ struct Main: View {
                             ), in: 5...67, step: 2)
                             .onChange(of: settings.snapResizeThreshold) { _ in appSettings.save() }
                             
-                            Toggle("Show snap resizers on hover", isOn: $settings.showSnapResizersOnHover)
+                            Toggle(AppLanguage.localized("Show snap resizers on hover"), isOn: $settings.showSnapResizersOnHover)
                                 .toggleStyle(.checkbox)
                                 .onChange(of: settings.showSnapResizersOnHover) { _ in appSettings.save() }
                             
@@ -590,12 +590,12 @@ struct Main: View {
                         }
                         
                         Group {
-                            Toggle("Prioritize zone center", isOn: $settings.prioritizeCenterToSnap)
+                            Toggle(AppLanguage.localized("Prioritize zone center"), isOn: $settings.prioritizeCenterToSnap)
                                 .toggleStyle(.checkbox)
                                 .onChange(of: settings.prioritizeCenterToSnap) { _ in appSettings.save() }
                             
                             HStack(spacing: 5) {
-                                Text("Zone Highlighting Strategy").font(.subheadline)
+                                Text(verbatim: AppLanguage.localized("Zone Highlighting Strategy")).font(.subheadline)
                                     .padding(.top, 4)
                                 
                                 Button(action: {
@@ -610,9 +610,9 @@ struct Main: View {
                                 .buttonStyle(BorderlessButtonStyle())
                             }
                             
-                            Picker("Zone Highlighting Strategy", selection: $settings.snapHighlightStrategy) {
-                                Text("Center Proximity").tag(SnapHighlightStrategy.centerProximity)
-                                Text("Flat").tag(SnapHighlightStrategy.flat)
+                            Picker(AppLanguage.localized("Zone Highlighting Strategy"), selection: $settings.snapHighlightStrategy) {
+                                Text(verbatim: AppLanguage.localized("Center Proximity")).tag(SnapHighlightStrategy.centerProximity)
+                                Text(verbatim: AppLanguage.localized("Flat")).tag(SnapHighlightStrategy.flat)
                             }
                             .labelsHidden()
                             .pickerStyle(MenuPickerStyle())
@@ -621,12 +621,12 @@ struct Main: View {
                         
                         Divider().padding(.vertical, 2)
                         
-                        Toggle("Fallback previous size when unsnapped", isOn: $settings.fallbackToPreviousSize)
+                        Toggle(AppLanguage.localized("Fallback previous size when unsnapped"), isOn: $settings.fallbackToPreviousSize)
                             .toggleStyle(.checkbox)
                             .onChange(of: settings.fallbackToPreviousSize) { _ in appSettings.save() }
                         
                         if settings.fallbackToPreviousSize {
-                            Toggle("Only with user event", isOn: $settings.onlyFallbackToPreviousSizeWithUserEvent)
+                            Toggle(AppLanguage.localized("Only with user event"), isOn: $settings.onlyFallbackToPreviousSizeWithUserEvent)
                                 .toggleStyle(.checkbox)
                                 .onChange(of: settings.onlyFallbackToPreviousSizeWithUserEvent) { _ in appSettings.save() }
                         }
@@ -634,7 +634,7 @@ struct Main: View {
                         Divider().padding(.vertical, 2)
                         
                         HStack {
-                            Toggle("Per-desktop layouts", isOn: $settings.selectPerDesktopLayout)
+                            Toggle(AppLanguage.localized("Per-desktop layouts"), isOn: $settings.selectPerDesktopLayout)
                                 .toggleStyle(.checkbox)
                                 .onChange(of: settings.selectPerDesktopLayout) { _ in appSettings.save() }
                             
@@ -652,13 +652,13 @@ struct Main: View {
                         
                         Divider().padding(.vertical, 2)
                         
-                        Toggle("Shake to snap", isOn: $settings.shakeToSnap)
+                        Toggle(AppLanguage.localized("Shake to snap"), isOn: $settings.shakeToSnap)
                             .toggleStyle(.checkbox)
                             .onChange(of: settings.shakeToSnap) { _ in appSettings.save() }
                         
                         if settings.shakeToSnap {
                             HStack {
-                                Text("Shake Power").font(.caption2)
+                                Text(verbatim: AppLanguage.localized("Shake Power")).font(.caption2)
                                     .padding(.top, 4)
                                 Spacer()
                                 Text(sensitivityLabel(for: settings.shakeAccelerationThreshold)).font(.caption2).foregroundColor(.secondary)
@@ -674,7 +674,7 @@ struct Main: View {
                     if #available(macOS 13.0, *) {
                         Divider().padding(.vertical, 2)
                         
-                        Toggle("Start at login", isOn: $startAtLogin)
+                        Toggle(AppLanguage.localized("Start at login"), isOn: $startAtLogin)
                             .toggleStyle(.checkbox)
                             .onChange(of: startAtLogin) { _ in
                                 toggleRunAtStartup()
@@ -698,7 +698,7 @@ struct Main: View {
                 }) {
                     HStack {
                         Image(systemName: "arrow.clockwise.circle")
-                        Text("Releases")
+                        Text(verbatim: AppLanguage.localized("Releases"))
                     }
                 }
                 Button(action: {
@@ -707,21 +707,21 @@ struct Main: View {
                 }) {
                     HStack {
                         Image(systemName: "arrow.counterclockwise.circle")
-                        Text("Reset")
+                        Text(verbatim: AppLanguage.localized("Reset"))
                     }
                 }
                 
                 if #available(macOS 12.0, *) {
                     Button(action: { showOnboarding() }) {
                         Image(systemName: "questionmark.circle")
-                        Text("Help")
+                        Text(verbatim: AppLanguage.localized("Help"))
                     }
                 }
                 
                 Button(action: { NSApp.terminate(nil) }) {
                     HStack {
                         Image(systemName: "power")
-                        Text("Quit")
+                        Text(verbatim: AppLanguage.localized("Quit"))
                     }
                 }
             }
@@ -733,80 +733,80 @@ struct Main: View {
         .alert(isPresented: $showDialog) {
             if showResetToDefaultsDialog {
                 return Alert(
-                    title: Text("Reset to Defaults"),
-                    message: Text("Are you sure you want to reset all settings to their default values? This action cannot be undone."),
-                    primaryButton: .destructive(Text("Reset")) {
+                    title: Text(verbatim: AppLanguage.localized("Reset to Defaults")),
+                    message: Text(verbatim: AppLanguage.localized("Are you sure you want to reset all settings to their default values? This action cannot be undone.")),
+                    primaryButton: .destructive(Text(verbatim: AppLanguage.localized("Reset"))) {
                         Task { @MainActor in
                             appSettings.resetToDefaults()
                         }
                     },
-                    secondaryButton: .cancel()
+                    secondaryButton: .cancel(Text(verbatim: AppLanguage.localized("Cancel")))
                 )
             } else if showLayoutHelpDialog {
                 return Alert(
-                   title: Text("Layouts"),
-                   message: Text("help.layouts"),
-                   dismissButton: .default(Text("OK"))
+                   title: Text(verbatim: AppLanguage.localized("Layouts")),
+                   message: Text(verbatim: AppLanguage.localized("help.layouts")),
+                   dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
                 )
             } else if showModifierKeyHelpDialog {
                 return Alert(
-                   title: Text("Modifier Key"),
-                   message: Text("help.modifier"),
-                   dismissButton: .default(Text("OK"))
+                   title: Text(verbatim: AppLanguage.localized("Modifier Key")),
+                   message: Text(verbatim: AppLanguage.localized("help.modifier")),
+                   dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
                 )
             } else if showSnapKeyHelpDialog {
                 return Alert(
-                   title: Text("Snap Key"),
-                   message: Text("help.snap"),
-                   dismissButton: .default(Text("OK"))
+                   title: Text(verbatim: AppLanguage.localized("Snap Key")),
+                   message: Text(verbatim: AppLanguage.localized("help.snap")),
+                   dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
                 )
            } else if showQuickSnapperHelpDialog {
                return Alert(
-                   title: Text("Quick Snap Shortcut"),
-                   message: Text("help.quick"),
-                   dismissButton: .default(Text("OK"))
+                   title: Text(verbatim: AppLanguage.localized("Quick Snap Shortcut")),
+                   message: Text(verbatim: AppLanguage.localized("help.quick")),
+                   dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
                 )
            } else if showSnapResizeHelpDialog {
                return Alert(
-                  title: Text("Snap Resize"),
-                  message: Text("help.resize"),
-                  dismissButton: .default(Text("OK"))
+                  title: Text(verbatim: AppLanguage.localized("Snap Resize")),
+                  message: Text(verbatim: AppLanguage.localized("help.resize")),
+                  dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
                )
            } else if showWindowCyclingHelpDialog {
                return Alert(
-                  title: Text("Window Cycling"),
-                  message: Text("help.cycling"),
-                  dismissButton: .default(Text("OK"))
+                  title: Text(verbatim: AppLanguage.localized("Window Cycling")),
+                  message: Text(verbatim: AppLanguage.localized("help.cycling")),
+                  dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
                )
             } else if showSnapHighlightStrategyHelpDialog {
                 return Alert(
-                    title: Text("Zone Highlighting Strategy"),
-                    message: Text("help.highlight"),
-                    dismissButton: .default(Text("OK"))
+                    title: Text(verbatim: AppLanguage.localized("Zone Highlighting Strategy")),
+                    message: Text(verbatim: AppLanguage.localized("help.highlight")),
+                    dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
                 )
             } else if showPerDesktopLayoutsHelpDialog {
                 return Alert(
-                    title: Text("Per-desktop layouts"),
-                    message: Text("help.desktop"),
-                    dismissButton: .default(Text("OK"))
+                    title: Text(verbatim: AppLanguage.localized("Per-desktop layouts")),
+                    message: Text(verbatim: AppLanguage.localized("help.desktop")),
+                    dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
                 )
             } else if showLayoutSwitcherHelpDialog {
                 return Alert(
-                    title: Text("Layout Switcher & Snap w/ Ease"),
-                    message: Text("help.switcher"),
-                    dismissButton: .default(Text("OK"))
+                    title: Text(verbatim: AppLanguage.localized("Layout Switcher & Snap w/ Ease")),
+                    message: Text(verbatim: AppLanguage.localized("help.switcher")),
+                    dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
                 )
             } else {
                 
                 return Alert(
-                    title: Text("About MacsyZones"),
-                    message: Text(String(format: NSLocalizedString("about.message", comment: "About dialog"), appVersion, appBuild)),
-                    primaryButton: .default(Text("Source Code")) {
+                    title: Text(verbatim: AppLanguage.localized("About MacsyZones")),
+                    message: Text(String(format: AppLanguage.localized("about.message", comment: "About dialog"), appVersion, appBuild)),
+                    primaryButton: .default(Text(verbatim: AppLanguage.localized("Source Code"))) {
                         if let url = URL(string: "https://github.com/Lost0rz-Lab/MacsyZones") {
                             NSWorkspace.shared.open(url)
                         }
                     },
-                    secondaryButton: .cancel(Text("OK"))
+                    secondaryButton: .cancel(Text(verbatim: AppLanguage.localized("OK")))
                 )
             }
         }
@@ -828,14 +828,14 @@ struct NewView: View {
         VStack {
             Text("MacsyZones").font(.headline).padding(.bottom, 10)
 
-            Text("Layout Name:").font(.subheadline)
+            Text(verbatim: AppLanguage.localized("Layout Name:")).font(.subheadline)
 
             VStack {
-                TextField("Enter Layout Name", text: $layoutName).cornerRadius(5)
+                TextField(AppLanguage.localized("Enter Layout Name"), text: $layoutName).cornerRadius(5)
 
-                Picker("Layout Type", selection: $layoutType) {
-                    Text("Zones").tag(LayoutType.zone)
-                    Text("Grid").tag(LayoutType.grid)
+                Picker(AppLanguage.localized("Layout Type"), selection: $layoutType) {
+                    Text(verbatim: AppLanguage.localized("Zones")).tag(LayoutType.zone)
+                    Text(verbatim: AppLanguage.localized("Grid")).tag(LayoutType.grid)
                 }
                 .pickerStyle(SegmentedPickerStyle())
                 .padding(.vertical, 4)
@@ -855,7 +855,7 @@ struct NewView: View {
                         page = "main"
                     }) {
                         Image(systemName: "xmark").foregroundColor(.red)
-                        Text("Cancel")
+                        Text(verbatim: AppLanguage.localized("Cancel"))
                     }
 
                     Button(action: {
@@ -879,7 +879,7 @@ struct NewView: View {
                         page = "main"
                     }) {
                         Image(systemName: "checkmark").foregroundColor(.green)
-                        Text("Create")
+                        Text(verbatim: AppLanguage.localized("Create"))
                     }
                     .disabled(layoutName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -887,9 +887,9 @@ struct NewView: View {
         }
         .alert(isPresented: $showAlreadyExistsAlert) {
             Alert(
-                title: Text("Omg!"),
-                message: Text("Another layout with this name already exists. Please choose another name."),
-                dismissButton: .default(Text("OK"))
+                title: Text(verbatim: AppLanguage.localized("Omg!")),
+                message: Text(verbatim: AppLanguage.localized("Another layout with this name already exists. Please choose another name.")),
+                dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
             )
         }
     }
@@ -917,17 +917,17 @@ struct RenameView: View {
         VStack {
             Text("MacsyZones").font(.headline).padding(.bottom, 10)
             
-            Text("Layout Name:").font(.subheadline)
+            Text(verbatim: AppLanguage.localized("Layout Name:")).font(.subheadline)
             
             VStack {
-                TextField("Enter Layout Name", text: $layoutName).cornerRadius(5)
+                TextField(AppLanguage.localized("Enter Layout Name"), text: $layoutName).cornerRadius(5)
                 
                 HStack(alignment: .center) {
                     Button(action: {
                         page = "main"
                     }) {
                         Image(systemName: "xmark").foregroundColor(.red)
-                        Text("Cancel")
+                        Text(verbatim: AppLanguage.localized("Cancel"))
                     }
                     
                     Button(action: {
@@ -945,7 +945,7 @@ struct RenameView: View {
                         page = "main"
                     }) {
                         Image(systemName: "checkmark").foregroundColor(.green)
-                        Text("Rename")
+                        Text(verbatim: AppLanguage.localized("Rename"))
                     }
                     .disabled(layoutName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -978,17 +978,17 @@ struct DuplicateView: View {
         VStack {
             Text("MacsyZones").font(.headline).padding(.bottom, 10)
             
-            Text("Layout Name:").font(.subheadline)
+            Text(verbatim: AppLanguage.localized("Layout Name:")).font(.subheadline)
             
             VStack {
-                TextField("Enter Layout Name", text: $layoutName).cornerRadius(5)
+                TextField(AppLanguage.localized("Enter Layout Name"), text: $layoutName).cornerRadius(5)
                 
                 HStack(alignment: .center) {
                     Button(action: {
                         page = "main"
                     }) {
                         Image(systemName: "xmark").foregroundColor(.red)
-                        Text("Cancel")
+                        Text(verbatim: AppLanguage.localized("Cancel"))
                     }
                     
                     Button(action: {
@@ -1010,7 +1010,7 @@ struct DuplicateView: View {
                         page = "main"
                     }) {
                         Image(systemName: "checkmark").foregroundColor(.green)
-                        Text("Duplicate")
+                        Text(verbatim: AppLanguage.localized("Duplicate"))
                     }
                     .disabled(layoutName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -1018,9 +1018,9 @@ struct DuplicateView: View {
         }
         .alert(isPresented: $showAlreadyExistsAlert) {
             Alert(
-                title: Text("Omg! 😊"),
-                message: Text("Another layout with this name already exists. Please choose another name."),
-                dismissButton: .default(Text("OK"))
+                title: Text(verbatim: AppLanguage.localized("Omg! 😊")),
+                message: Text(verbatim: AppLanguage.localized("Another layout with this name already exists. Please choose another name.")),
+                dismissButton: .default(Text(verbatim: AppLanguage.localized("OK")))
             )
         }
     }
@@ -1085,7 +1085,7 @@ struct GridEditorView: View {
         VStack(spacing: 12) {
             Text("MacsyZones").font(.headline).padding(.bottom, 4)
 
-            Text("Edit Grid: \(editingName)").font(.subheadline)
+            Text(verbatim: AppLanguage.formatted("Edit Grid: %@", editingName)).font(.subheadline)
 
             GridPreview(rows: gridRows, columns: gridColumns)
                 .frame(width: 200, height: 130)
@@ -1104,7 +1104,7 @@ struct GridEditorView: View {
                     page = "main"
                 }) {
                     Image(systemName: "xmark").foregroundColor(.red)
-                    Text("Cancel")
+                    Text(verbatim: AppLanguage.localized("Cancel"))
                 }
 
                 Button(action: {
@@ -1132,7 +1132,7 @@ struct GridEditorView: View {
                     page = "main"
                 }) {
                     Image(systemName: "checkmark").foregroundColor(.green)
-                    Text("Save")
+                    Text(verbatim: AppLanguage.localized("Save"))
                 }
             }
         }
@@ -1162,7 +1162,7 @@ struct TrayPopupView: View {
         if !ready.isReady {
             VStack {
                 VStack(alignment: .center) {
-                    Text("MacsyZones is loading...").padding(.bottom, 10).padding(.top, 25)
+                    Text(verbatim: AppLanguage.localized("MacsyZones is loading...")).padding(.bottom, 10).padding(.top, 25)
                     ProgressView().padding(.bottom, 25)
                 }.frame(width: 240)
             }
