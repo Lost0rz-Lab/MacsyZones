@@ -918,7 +918,8 @@ func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
 // intentional moves across active displays, but not writes after a window
 // disappears onto an inactive Space. It is not a private per-window Space API.
 func isWindowVisibleForSnap(_ identity: SnapWindowIdentity) -> Bool {
-    guard let visible = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    guard let visible = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return false }
     return visible.contains {
         ($0[kCGWindowNumber as String] as? UInt32) == identity.windowId &&
         ($0[kCGWindowOwnerPID as String] as? Int32) == identity.pid
