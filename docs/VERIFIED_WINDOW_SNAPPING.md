@@ -17,3 +17,5 @@ Zone numbers are reserved for the duration of an edit (including deleted committ
 
 ## Integration and safety follow-up
 The custom edition and verified snapping are integrated without reintroducing commercial entry points. Linked resize resolves the stored PID/window ID before writing, cycling excludes unkeyed grid selections rather than treating every grid rectangle as a single zone, and layout rename refuses an occupied name. Grid-region cycling would require explicit region identity and is not claimed here. Added a stale-element assignment regression. All runtime and combined build gates remain pending.
+
+External moves with user-only fallback enabled now invalidate measured fit without performing fallback AX writes or discarding recovery ownership. Added an external-position regression for the shared geometry reconciler; notification routing still needs real UI acceptance.

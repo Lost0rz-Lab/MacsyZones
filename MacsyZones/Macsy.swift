@@ -360,6 +360,12 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
         }
     }
     guard !VerifiedSnap.suppressMove(element: element, position: position) else { return }
+    // An external move must invalidate measured fit even when user-only
+    // fallback is enabled; it must not trigger a size-restoring AX write.
+    if !leftDown && appSettings.onlyFallbackToPreviousSizeWithUserEvent {
+        reconcileAssignedGeometry(element: element)
+        return
+    }
     if leftDown {
         guard let draggedWindowElement, let identity = SnapWindowIdentity(draggedWindowElement),
               identity.matches(element) else { return }

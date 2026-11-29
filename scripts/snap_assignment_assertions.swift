@@ -152,4 +152,16 @@ DispatchQueue.main.drain()
 PlacedWindows.elements[114] = wrong
 precondition(assignedWindowElement(windowId: 114)?.id == 114)
 precondition(wrong.positionWrites == 0 && wrong.sizeWrites == 0)
-print("PASS: 13 assignment lifecycle scenarios")
+clearAssignments()
+let externalMove = window(116)
+assign(externalMove)
+DispatchQueue.main.drain()
+externalMove.rect.origin.x += 100
+let positionWritesBeforeMove = externalMove.positionWrites
+let sizeWritesBeforeMove = externalMove.sizeWrites
+reconcileAssignedGeometry(element: externalMove)
+precondition(PlacedWindows.fitResults[116] == .failed)
+precondition(!PlacedWindows.isVerifiedMember(windowId: 116) && PlacedWindows.canLinkedResize(windowId: 116))
+precondition(externalMove.positionWrites == positionWritesBeforeMove && externalMove.sizeWrites == sizeWritesBeforeMove)
+precondition(OriginalWindowProperties.getWindowPosition(for: 116) == original.origin)
+print("PASS: 14 assignment lifecycle scenarios")
