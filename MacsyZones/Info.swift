@@ -291,7 +291,7 @@ struct UpdateFailedView: View {
                     HStack {
                         Image(systemName: "arrow.down.circle.fill")
                             .foregroundColor(.blue)
-                        Text("Visit our website to get the latest version.")
+                        Text("Visit the Releases page to get the latest version.")
                             .font(.system(size: 12))
                     }
                 }
@@ -303,7 +303,7 @@ struct UpdateFailedView: View {
                 
                 VStack(spacing: 8) {
                     Button(action: {
-                        if let url = URL(string: "https://macsyzones.com") {
+                        if let url = URL(string: "https://github.com/Lost0rz-Lab/MacsyZones/releases") {
                             NSWorkspace.shared.open(url)
                         }
                     }) {

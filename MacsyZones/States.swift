@@ -54,16 +54,22 @@ class PlacedWindows {
     static var elements: [UInt32: AXUIElement] = [:]
     static var layouts: [UInt32: String] = [:]
     static var workspaces: [UInt32: Int] = [:]
+    static var spaceIDs: [UInt32: UInt64] = [:]
     static var screens: [UInt32: Int] = [:]
+    static var ownerPIDs: [UInt32: pid_t] = [:]
+    static var fitResults: [UInt32: SnapFitResult] = [:]
+    static var verifiedFrames: [UInt32: CGRect] = [:]
     
-    static func place(windowId: UInt32, screenNumber: Int, workspaceNumber: Int, layoutName: String, sectionNumber: Int, element: AXUIElement) {
+    static func place(windowId: UInt32, screenNumber: Int, workspaceNumber: Int, spaceID: UInt64, layoutName: String, sectionNumber: Int, element: AXUIElement, ownerPID: pid_t, fit: SnapFitResult = .pending) {
         windows[windowId] = sectionNumber
         elements[windowId] = element
         layouts[windowId] = layoutName
         screens[windowId] = screenNumber
         workspaces[windowId] = workspaceNumber
-        
-        donationReminder.count()
+        spaceIDs[windowId] = spaceID
+        ownerPIDs[windowId] = ownerPID
+        fitResults[windowId] = fit
+        verifiedFrames.removeValue(forKey: windowId)
     }
     
     static func unplace(windowId: UInt32) {
@@ -72,10 +78,31 @@ class PlacedWindows {
         layouts.removeValue(forKey: windowId)
         screens.removeValue(forKey: windowId)
         workspaces.removeValue(forKey: windowId)
-        
-        donationReminder.count()
+        spaceIDs.removeValue(forKey: windowId)
+        ownerPIDs.removeValue(forKey: windowId)
+        fitResults.removeValue(forKey: windowId)
+        verifiedFrames.removeValue(forKey: windowId)
     }
     
+    // Recovery ownership outlives membership if the layout/zone is deleted.
+    static func detachMembership(windowId: UInt32) {
+        windows.removeValue(forKey: windowId)
+        layouts.removeValue(forKey: windowId)
+        screens.removeValue(forKey: windowId)
+        workspaces.removeValue(forKey: windowId)
+        spaceIDs.removeValue(forKey: windowId)
+    }
+
+    static func canLinkedResize(windowId: UInt32) -> Bool {
+        isPlaced(windowId: windowId) && ownerPIDs[windowId] != nil
+            && fitResults[windowId] != .restoring
+    }
+
+    static func isVerifiedMember(windowId: UInt32) -> Bool {
+        isPlaced(windowId: windowId)
+            && (fitResults[windowId] == .exact || fitResults[windowId] == .limited)
+    }
+
     static func isPlaced(windowId: UInt32) -> Bool {
         return windows.keys.contains(windowId)
     }

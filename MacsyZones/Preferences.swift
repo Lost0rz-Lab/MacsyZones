@@ -16,6 +16,8 @@ import Cocoa
 struct ScreenSpacePair: Hashable, Codable {
     let screen: Int
     let space: Int
+    // Old index-based keys remain stored but cannot establish display identity.
+    var displayUUID: String? = nil
 }
 
 class SpaceLayoutPreferences: UserData {
@@ -27,26 +29,52 @@ class SpaceLayoutPreferences: UserData {
     }
 
     func set(screenNumber: Int, spaceNumber: Int, layoutName: String) {
-        spaces[ScreenSpacePair(screen: screenNumber, space: spaceNumber)] = layoutName
+        lastSaveError = nil
+        let previous = spaces
+        let previousData = data
+        guard updateReference(screenNumber: screenNumber, spaceNumber: spaceNumber, layoutName: layoutName) else {
+            lastSaveError = CocoaError(.fileWriteUnknown)
+            return
+        }
         save()
+        if lastSaveError != nil { spaces = previous; data = previousData }
+    }
+
+    @discardableResult
+    private func updateReference(screenNumber: Int, spaceNumber: Int, layoutName: String) -> Bool {
+        guard let uuid = displayUUID(for: screenNumber) else { return false }
+        let matching = spaces.keys.filter { $0.displayUUID == uuid && $0.space == spaceNumber }
+        for key in matching { spaces.removeValue(forKey: key) }
+        spaces[ScreenSpacePair(screen: screenNumber, space: spaceNumber, displayUUID: uuid)] = layoutName
+        return true
     }
 
     func get(screenNumber: Int, spaceNumber: Int) -> String? {
-        let name = spaces[ScreenSpacePair(screen: screenNumber, space: spaceNumber)]
-        
-        if name == nil {
-            return nil
-        }
-        
-        if !userLayouts.layouts.keys.contains(name!) {
-            return userLayouts.layouts.values.first?.name
-        }
-        
+        guard let uuid = displayUUID(for: screenNumber) else { return nil }
+        let matches = spaces.filter { $0.key.displayUUID == uuid && $0.key.space == spaceNumber }
+        guard matches.count == 1, let name = matches.first?.value,
+              userLayouts.layouts[name] != nil else { return nil }
         return name
+    }
+
+    func reconciledReferences(oldName: String, renamedTo: String? = nil,
+                              currentReplacement: String) -> [ScreenSpacePair: String] {
+        var snapshot = spaces
+        for key in spaces.keys where spaces[key] == oldName {
+            snapshot[key] = renamedTo
+        }
+        if let (screen, space) = Self.getCurrentScreenAndSpace(), let uuid = displayUUID(for: screen) {
+            for key in snapshot.keys.filter({ $0.displayUUID == uuid && $0.space == space }) {
+                snapshot.removeValue(forKey: key)
+            }
+            snapshot[ScreenSpacePair(screen: screen, space: space, displayUUID: uuid)] = currentReplacement
+        }
+        return snapshot
     }
 
     func setCurrent(layoutName: String) {
         guard let (screenNumber, spaceNumber) = SpaceLayoutPreferences.getCurrentScreenAndSpace() else {
+            lastSaveError = CocoaError(.fileWriteUnknown)
             debugLog("Unable to get the current screen and space")
             return
         }
@@ -71,7 +99,7 @@ class SpaceLayoutPreferences: UserData {
         let screenIndex = getScreenNumber(screen: focusedScreen)
 
         guard let screenIndex else { return nil }
-        guard let spaceNumber = getCurrentSpaceNumber() else { return nil }
+        guard let spaceNumber = getSpaceNumber(on: focusedScreen) else { return nil }
 
         debugLog("getCurrentScreenAndSpace(): screenIndex: \(screenIndex), spaceNumber: \(spaceNumber)")
 
@@ -79,48 +107,50 @@ class SpaceLayoutPreferences: UserData {
     }
 
     static func getCurrentSpaceNumber() -> Int? {
-        let connection = CGSMainConnectionID()
-        let activeSpaceID = CGSGetActiveSpace(connection)
+        guard let screen = getFocusedScreen() else { return nil }
+        return getSpaceNumber(on: screen)
+    }
 
-        guard let managedSpaces = CGSCopyManagedDisplaySpaces(connection)?.takeRetainedValue() as? [[String: Any]] else {
+    static func getSpaceNumber(on screen: NSScreen) -> Int? {
+        getSpaceContext(on: screen)?.number
+    }
+
+    static func getSpaceContext(on screen: NSScreen) -> (number: Int, id: UInt64)? {
+        let connection = CGSMainConnectionID()
+        guard let managed = CGSCopyManagedDisplaySpaces(connection)?.takeRetainedValue() as? [[String: Any]] else { return nil }
+        if !NSScreen.screensHaveSeparateSpaces {
+            let activeID = CGSGetActiveSpace(connection)
+            for display in managed {
+                if let spaces = display["Spaces"] as? [[String: Any]],
+                   let index = spaces.firstIndex(where: { ($0["ManagedSpaceID"] as? UInt64) == activeID }) {
+                    return (index + 1, activeID)
+                }
+            }
             return nil
         }
-
-        for display in managedSpaces {
-            if let spaces = display["Spaces"] as? [[String: Any]] {
-                for (index, space) in spaces.enumerated() {
-                    if let spaceID = space["ManagedSpaceID"] as? UInt64,
-                    spaceID == activeSpaceID {
-                        return index + 1
-                    }
-                }
-            }
-
-            if let currentSpaces = display["Current Space"] as? [String: Any],
-            let spaceID = currentSpaces["ManagedSpaceID"] as? UInt64,
-            spaceID == activeSpaceID {
-
-                if let spaces = display["Spaces"] as? [[String: Any]] {
-                    for (index, space) in spaces.enumerated() {
-                        if let sid = space["ManagedSpaceID"] as? UInt64,
-                        sid == activeSpaceID {
-                            return index + 1
-                        }
-                    }
-                }
-            }
+        guard let number = getScreenNumber(screen: screen), let uuid = displayUUID(for: number) else { return nil }
+        let candidates = managed.filter { display in
+            guard let identifier = display["Display Identifier"] as? String else { return false }
+            return identifier.caseInsensitiveCompare(uuid) == .orderedSame
+                || (identifier == "Main" && UInt32(exactly: number) == CGMainDisplayID())
         }
-
-        return nil
+        guard candidates.count == 1, let display = candidates.first,
+              let current = display["Current Space"] as? [String: Any],
+              let activeID = current["ManagedSpaceID"] as? UInt64,
+              let spaces = display["Spaces"] as? [[String: Any]],
+              let index = spaces.firstIndex(where: { ($0["ManagedSpaceID"] as? UInt64) == activeID }) else { return nil }
+        return (index + 1, activeID)
     }
 
     override func save() {
+        lastSaveError = nil
         do {
             let jsonData = try JSONEncoder().encode(spaces)
             let jsonString = String(data: jsonData, encoding: .utf8) ?? "{}"
             data = jsonString
             super.save()
         } catch {
+            lastSaveError = error
             debugLog("Error saving SpaceLayoutPreferences: \(error)")
         }
     }
@@ -138,6 +168,7 @@ class SpaceLayoutPreferences: UserData {
     }
     
     func switchToCurrent() {
+        guard appSettings.selectPerDesktopLayout else { return }
         if let layoutName = self.getCurrent() {
             userLayouts.currentLayoutName = layoutName
             
@@ -155,8 +186,10 @@ class SpaceLayoutPreferences: UserData {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification,
             object: nil,
-            queue: nil,
+            queue: .main,
             using: { notification in
+                cancelLinkedResize()
+                invalidatePendingSnapsForSpaceChange()
                 stopEditing()
                 setIsFitting(false)
                 userLayouts.hideAllSectionWindows()
@@ -171,8 +204,13 @@ class SpaceLayoutPreferences: UserData {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
-            queue: nil,
+            queue: .main,
             using: { _ in
+                cancelLinkedResize()
+                invalidateAssignmentsForScreenChange()
+                stopEditing()
+                setIsFitting(false)
+                userLayouts.hideAllSectionWindows()
                 if #available(macOS 12.0, *) { quickSnapper.close() }
                 if !appSettings.selectPerDesktopLayout { return }
                 

@@ -10,28 +10,31 @@
 // See LICENSE file.
 //
 
-private var lastFocusedScreen: NSScreen?
+import Cocoa
+import CoreGraphics
+
+private var lastFocusedDisplayID: Int?
 
 func getFocusedScreen() -> NSScreen? {
     if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) {
-        lastFocusedScreen = screen
+        lastFocusedDisplayID = getScreenNumber(screen: screen)
         return screen
     }
-    return lastFocusedScreen
+    if let number = lastFocusedDisplayID, let screen = resolveScreen(screenNumber: number) { return screen }
+    return NSScreen.main
 }
 
+// NSScreenNumber is the CGDirectDisplayID on supported macOS versions.
 func getScreenNumber(screen: NSScreen) -> Int? {
-    var screenIndex: Int?
+    guard let value = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+          value.uint32Value != 0 else { return nil }
+    return Int(value.uint32Value)
+}
 
-    if #available(macOS 26.0, *) {
-        if let displayId = screen.cgDirectDisplayID {
-            screenIndex = Int(displayId)
-        }
-    } else {
-        screenIndex = NSScreen.screens.firstIndex(of: screen)
-    }
-
-    return screenIndex
+func displayUUID(for screenNumber: Int) -> String? {
+    guard let id = UInt32(exactly: screenNumber),
+          let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+    return CFUUIDCreateString(kCFAllocatorDefault, uuid) as String
 }
 
 func resolveScreen(screenNumber: Int) -> NSScreen? {

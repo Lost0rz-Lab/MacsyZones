@@ -42,6 +42,14 @@ userLayouts.currentLayout = zone
 startEditing(); stopEditing()
 expect(graph.startEditingCalls == 1 && graph.stopEditingCalls == 1 && LayoutWindow.allocations == 1, "editing reuses existing zone graph")
 expect(zone.gridLayoutWindow == nil && GridLayoutWindow.allocations == 0, "zone grid accessor does not create grid graph")
+startEditing()
+startEditing()
+expect(graph.startEditingCalls == 2, "duplicate start does not restart editing")
+userLayouts.currentLayout = grids[0]
+stopEditing()
+expect(graph.stopEditingCalls == 2 && !isEditing, "stop cleans original owner after selection changes")
+startEditing()
+expect(!isEditing && GridLayoutWindow.allocations == 0 && LayoutWindow.allocations == 1, "Grid cannot allocate a Zone editor")
 
 let grid = grids[0]
 grid.name = "grid renamed while cold"

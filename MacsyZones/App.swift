@@ -21,8 +21,6 @@ class MacsyReady: ObservableObject {
 }
 
 let macsyReady = MacsyReady()
-let macsyProLock = ProLock()
-let donationReminder = DonationReminder()
 let appUpdater = AppUpdater()
 
 @available(macOS 12.0, *)
@@ -47,6 +45,7 @@ var accessibilityDialog: AccessibilityDialog?
 var updateFailedDialog: UpdateFailedDialog?
 
 var mouseUpMonitor: Any?
+var rightMouseDownMonitor: Any?
 var mouseDownMonitor: Any?
 var mouseDragMonitor: Any?
 
@@ -61,7 +60,9 @@ final class WindowObserverManager {
     private struct AppEntry {
         let observer: AXObserver
         let appElement: AXUIElement
+        let application: NSRunningApplication
         var observedWindowIDs: Set<UInt32> = []
+        var observedElements: [UInt32: AXUIElement] = [:]
     }
 
     private var entries: [pid_t: AppEntry] = [:]
@@ -111,9 +112,14 @@ final class WindowObserverManager {
 
     @discardableResult
     func observeApp(pid: pid_t, attempt: Int = 0) -> Bool {
-        guard pid > 0 else { return false }
+        guard pid > 0, let application = NSRunningApplication(processIdentifier: pid),
+              !application.isTerminated else { return false }
 
-        if entries[pid] != nil { return true }
+        if let entry = entries[pid] {
+            if !entry.application.isTerminated && entry.application.launchDate == application.launchDate { return true }
+            removeApp(pid: pid)
+            forgetAssignedWindows(pid: pid)
+        }
 
         let appElement = AXUIElementCreateApplication(pid)
 
@@ -135,6 +141,7 @@ final class WindowObserverManager {
                 let delayNanoseconds = UInt64(150_000_000 * (attempt + 1))
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: delayNanoseconds)
+                    guard self.isCurrentApplication(application) else { return }
                     self.observeApp(pid: pid, attempt: attempt + 1)
                 }
             }
@@ -143,13 +150,33 @@ final class WindowObserverManager {
 
         CFRunLoopAddSource(observerRunLoop, AXObserverGetRunLoopSource(observer), .defaultMode)
 
-        entries[pid] = AppEntry(observer: observer, appElement: appElement)
+        entries[pid] = AppEntry(observer: observer, appElement: appElement, application: application)
 
         return true
     }
 
+    private func isCurrentApplication(_ application: NSRunningApplication) -> Bool {
+        guard !application.isTerminated,
+              let current = NSRunningApplication(processIdentifier: application.processIdentifier),
+              !current.isTerminated else { return false }
+        return current.launchDate == application.launchDate
+    }
+
+    // Queued AX callbacks must still belong to the current observer and,
+    // for move/resize, the current registered AX object.
+    func acceptsCallback(observer: AXObserver, element: AXUIElement, requiresWindow: Bool) -> Bool {
+        guard let entry = entries.values.first(where: { CFEqual($0.observer, observer) }),
+              isCurrentApplication(entry.application) else { return false }
+        if !requiresWindow { return true }
+        guard let identity = SnapWindowIdentity(element),
+              identity.pid == entry.application.processIdentifier,
+              let registered = entry.observedElements[identity.windowId] else { return false }
+        return CFEqual(registered, element)
+    }
+
     func observeWindow(pid: pid_t, element: AXUIElement, attempt: Int = 0) {
-        guard pid > 0 else { return }
+        guard pid > 0, let application = NSRunningApplication(processIdentifier: pid),
+              isCurrentApplication(application) else { return }
 
         switch checkStandardWindow(element) {
         case .notStandard:
@@ -167,11 +194,24 @@ final class WindowObserverManager {
         }
         guard var entry = entries[pid] else { return }
 
-        let windowID = getWindowID(from: element)
-        if let windowID, entry.observedWindowIDs.contains(windowID) { return }
+        guard let identity = SnapWindowIdentity(element), identity.pid == pid else { return }
+        let windowID = identity.windowId
+        if let registered = entry.observedElements[windowID] {
+            if CFEqual(registered, element), entry.observedWindowIDs.contains(windowID) { return }
+            if !CFEqual(registered, element) {
+                for name in [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXUIElementDestroyedNotification] {
+                    AXObserverRemoveNotification(entry.observer, registered, name as CFString)
+                }
+            }
+        }
+        // Store identity before registration; callbacks are dispatched to the main actor.
+        entry.observedElements[windowID] = element
+        entry.observedWindowIDs.remove(windowID)
+        entries[pid] = entry
 
         let movedStatus = AXObserverAddNotification(entry.observer, element, kAXWindowMovedNotification as CFString, nil)
         let destroyedStatus = AXObserverAddNotification(entry.observer, element, kAXUIElementDestroyedNotification as CFString, nil)
+        let resizedStatus = AXObserverAddNotification(entry.observer, element, kAXWindowResizedNotification as CFString, nil)
 
         func isRegistered(_ status: AXError) -> Bool {
             status == .success || status == .notificationAlreadyRegistered
@@ -183,10 +223,14 @@ final class WindowObserverManager {
             return
         }
 
-        if let windowID {
-            entry.observedWindowIDs.insert(windowID)
-            entries[pid] = entry
+        // Some applications do not expose resize notifications. Do not drop
+        // working move/destroy observers because of that optional capability.
+        if !isRegistered(resizedStatus) {
+            debugLog("Resize notification unavailable for pid \(pid): \(resizedStatus.rawValue)")
         }
+
+        entry.observedWindowIDs.insert(windowID)
+        entries[pid] = entry
     }
 
     private func scheduleObserveRetry(pid: pid_t, element: AXUIElement, attempt: Int) {
@@ -194,10 +238,15 @@ final class WindowObserverManager {
             debugLog("Giving up on pid \(pid) window after repeated AX errors; it won't be observed.")
             return
         }
+        guard let application = NSRunningApplication(processIdentifier: pid),
+              isCurrentApplication(application) else { return }
         let delayNanoseconds = UInt64(150_000_000 * (attempt + 1))
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: delayNanoseconds)
-            self.observeWindow(pid: pid, element: element, attempt: attempt + 1)
+            guard self.isCurrentApplication(application),
+                  let identity = SnapWindowIdentity(element), identity.pid == pid,
+                  let fresh = identity.refresh(), CFEqual(fresh, element) else { return }
+            self.observeWindow(pid: pid, element: fresh, attempt: attempt + 1)
         }
     }
 
@@ -213,51 +262,95 @@ final class WindowObserverManager {
     func reconcile(pid: pid_t, axWindows: [AXUIElement]) {
         guard pid > 0 else { return }
 
-        var axIDs = Set<UInt32>()
-        for window in axWindows {
-            if let id = getWindowID(from: window) { axIDs.insert(id) }
-        }
-
-        guard let cgList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-        else { return }
-
-        var missing = Set<UInt32>()
-        for info in cgList {
-            guard let ownerPID = info[kCGWindowOwnerPID as String] as? Int32, ownerPID == pid,
-                  let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                  let windowID = info[kCGWindowNumber as String] as? UInt32
-            else { continue }
-            if !axIDs.contains(windowID) { missing.insert(windowID) }
-        }
-
-        guard !missing.isEmpty else { return }
-
-        debugLog("Reconcile: pid \(pid) is missing \(missing.count) window(s) from AX; hunting for them.")
-
-        for windowID in missing {
-            var element = retrieveFreshWindowElement(for: windowID)
-
-            if element == nil {
-                let title = cgList.first {
-                    ($0[kCGWindowNumber as String] as? UInt32) == windowID
-                }?[kCGWindowName as String] as? String
-
-                if let title, !title.isEmpty,
-                   let found = retrieveFreshWindowElementByTitle(title: title) {
-                    element = found.element
+        let identities = axWindows.compactMap { SnapWindowIdentity($0) }
+        let axIDs = Set(identities.filter { $0.pid == pid }.map { $0.windowId })
+        // Use ALL windows, not only the visible Space. Never infer destruction
+        // from an incomplete AX enumeration or an unavailable CG snapshot.
+        guard let cgList = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] else { return }
+        let cgIDs = Set(cgList.compactMap { info -> UInt32? in
+            guard (info[kCGWindowOwnerPID as String] as? Int32) == pid else { return nil }
+            return info[kCGWindowNumber as String] as? UInt32
+        })
+        if identities.count == axWindows.count && identities.allSatisfy({ $0.pid == pid }) {
+            let candidates = Set(entries[pid]?.observedElements.keys.map { $0 } ?? [])
+                .union(PlacedWindows.ownerPIDs.filter { $0.value == pid }.map { $0.key })
+            for id in candidates.subtracting(axIDs).subtracting(cgIDs) {
+                // A failed AX lookup is not proof of disappearance. Require
+                // a fresh complete typed enumeration AND a fresh CG absence.
+                if confirmedMissingWindow(pid: pid, windowID: id) {
+                    forgetWindow(pid: pid, windowID: id)
+                    forgetAssignedWindow(pid: pid, windowId: id)
                 }
             }
-
-            if let element {
+        }
+        for id in cgIDs.subtracting(axIDs) {
+            let identity = SnapWindowIdentity(pid: pid, windowId: id)
+            if let element = identity.refresh() {
                 observeWindow(pid: pid, element: element)
             }
         }
     }
 
+    private func confirmedMissingWindow(pid: pid_t, windowID: UInt32) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return false }
+        let identities = windows.compactMap { SnapWindowIdentity($0) }
+        guard identities.count == windows.count, identities.allSatisfy({ $0.pid == pid }),
+              !identities.contains(SnapWindowIdentity(pid: pid, windowId: windowID)),
+              let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]]
+        else { return false }
+        return !info.contains { ($0[kCGWindowNumber as String] as? UInt32) == windowID
+            && ($0[kCGWindowOwnerPID as String] as? Int32) == pid }
+    }
+
     func forgetWindow(pid: pid_t, windowID: UInt32) {
         guard var entry = entries[pid] else { return }
+        if let element = entry.observedElements.removeValue(forKey: windowID) {
+            for name in [kAXWindowMovedNotification, kAXWindowResizedNotification, kAXUIElementDestroyedNotification] {
+                AXObserverRemoveNotification(entry.observer, element, name as CFString)
+            }
+        }
         entry.observedWindowIDs.remove(windowID)
         entries[pid] = entry
+    }
+
+    func handleDestroyedWindow(observer: AXObserver, element: AXUIElement) {
+        // The destroyed AX object may no longer expose PID/window ID.
+        guard let match = entries.first(where: { CFEqual($0.value.observer, observer) }),
+              let record = match.value.observedElements.first(where: { CFEqual($0.value, element) }) else { return }
+        let pid = match.key
+        let id = record.key
+        let identity = SnapWindowIdentity(pid: pid, windowId: id)
+        // A late notification must not retire a live replacement.
+        if let fresh = identity.refresh() {
+            if !CFEqual(fresh, element) {
+                if let cached = PlacedWindows.elements[id], CFEqual(cached, element) {
+                    forgetAssignedWindow(pid: pid, windowId: id)
+                }
+                forgetWindow(pid: pid, windowID: id)
+                observeWindow(pid: pid, element: fresh)
+            }
+            // If AX still reports the destroyed element, defer to later
+            // enumeration rather than purging a potentially live window.
+            return
+        }
+        if confirmedMissingWindow(pid: pid, windowID: id) {
+            forgetWindow(pid: pid, windowID: id)
+            forgetAssignedWindow(pid: pid, windowId: id)
+        } else {
+            // Temporary AX failures must not erase recovery. Retry only
+            // while this exact registration is still current.
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let entry = self.entries[pid], CFEqual(entry.observer, observer),
+                      let registered = entry.observedElements[id], CFEqual(registered, element),
+                      self.confirmedMissingWindow(pid: pid, windowID: id) else { return }
+                self.forgetWindow(pid: pid, windowID: id)
+                forgetAssignedWindow(pid: pid, windowId: id)
+            }
+        }
     }
 
     func removeApp(pid: pid_t) {
@@ -386,7 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
         }
         .start()
         
-        checkUpdateState()
+        // Customized builds are updated manually from this fork's Releases page.
     }
     
     
@@ -411,9 +504,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
             alert.window.level = .screenSaver
             alert.window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
             alert.alertStyle = .critical
-            alert.messageText = "MacsyZones is already running"
-            alert.informativeText = "Another instance of MacsyZones is already running. This instance will exit."
-            alert.addButton(withTitle: "OK")
+            alert.messageText = NSLocalizedString("MacsyZones is already running", comment: "Alert")
+            alert.informativeText = NSLocalizedString("Another instance of MacsyZones is already running. This instance will exit.", comment: "Alert")
+            alert.addButton(withTitle: NSLocalizedString("OK", comment: "Alert button"))
             
             alert.window.center()
             
@@ -564,27 +657,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
 
         let pid = app.processIdentifier
         Task { @MainActor in
+            // Do not let a queued termination of an old process purge a
+            // newly launched application that has reused the PID.
+            if let current = NSRunningApplication(processIdentifier: pid),
+               !current.isTerminated, current.launchDate != app.launchDate { return }
             WindowObserverManager.shared.removeApp(pid: pid)
+            forgetAssignedWindows(pid: pid)
         }
     }
 
     @objc func handleAppActivation(_ notification: Notification) {
         if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
-            let pid = app.processIdentifier
-            Task { @MainActor in
-                guard !WindowObserverManager.shared.hasObservedWindows(forPid: pid) else { return }
-                DispatchQueue.global(qos: .utility).async {
-                    self.scanWindows(forPid: pid)
-                }
-            }
-        }
-
-        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
-            let pid = app.processIdentifier
-            Task { @MainActor in
-                DispatchQueue.global(qos: .utility).async {
-                    self.scanWindows(forPid: pid)
-                }
+            DispatchQueue.global(qos: .utility).async {
+                self.scanWindows(forPid: app.processIdentifier, expectedApplication: app)
             }
         }
 
@@ -618,22 +703,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
         }
     }
     
-    func scanWindows(forPid pid: pid_t) {
+    func scanWindows(forPid pid: pid_t, expectedApplication: NSRunningApplication? = nil) {
+        guard let application = expectedApplication ?? NSRunningApplication(processIdentifier: pid),
+              !application.isTerminated,
+              let current = NSRunningApplication(processIdentifier: pid),
+              !current.isTerminated, current.launchDate == application.launchDate else { return }
         let element = AXUIElementCreateApplication(pid)
 
         var windowListRef: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &windowListRef)
         guard result == .success else { return }
 
-        let windowList = windowListRef as? [AXUIElement] ?? []
+        guard let windowList = windowListRef as? [AXUIElement] else { return }
 
         Task { @MainActor in
+            guard !application.isTerminated,
+                  let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+                  app.launchDate == application.launchDate else { return }
             self.startObserving(pid: pid)
             WindowObserverManager.shared.reconcile(pid: pid, axWindows: windowList)
-        }
-
-        for window in windowList {
-            Task { @MainActor in
+            for window in windowList {
                 self.startObserving(pid: pid, element: window)
             }
         }
@@ -759,7 +848,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
     }
     
     private func monitorRightClick() {
-        mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: .rightMouseDown) { event in
+        rightMouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .rightMouseDown) { event in
             if !macsyReady.isReady { return }
             if event.buttonNumber != 1 { return }
             if !appSettings.snapWithRightClick { return }
@@ -788,9 +877,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
     }
     
     func applicationWillTerminate(_ notification: Notification) {
-        if let mouseUpMonitor = mouseUpMonitor {
-            NSEvent.removeMonitor(mouseUpMonitor)
+        for monitor in [mouseUpMonitor, mouseDownMonitor, mouseDragMonitor, rightMouseDownMonitor].compactMap({ $0 }) {
+            NSEvent.removeMonitor(monitor)
         }
+        mouseUpMonitor = nil
+        mouseDownMonitor = nil
+        mouseDragMonitor = nil
+        rightMouseDownMonitor = nil
     }
 }
 

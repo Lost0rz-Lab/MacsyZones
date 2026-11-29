@@ -33,9 +33,10 @@ var movingWindowInfo: (element: AXUIElement, windowId: UInt32)?
 var isMovingAWindow = false
 var draggedWindowElement: AXUIElement?
 var draggedWindowInitialPosition: CGPoint?
+private var dragCandidate: (identity: SnapWindowIdentity, origin: CGPoint, mouse: CGPoint)?
+private var dragMouseMoved = false
 
 var windowMovingOnScreen: NSScreen? = nil
-var placedWindowMoveStartPosition: CGPoint?
 
 func setIsFitting(_ fitting: Bool) {
     isFitting = fitting
@@ -86,74 +87,76 @@ func checkSnapKeyOnWindowMoveStart() {
 
 let spaceLayoutPreferences = SpaceLayoutPreferences()
 
-func getWindowUnderMouse() -> (element: AXUIElement, windowId: UInt32)? {
-    let mouseLocation = NSEvent.mouseLocation
-    
-    guard let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-        return nil
-    }
-    
-    for windowInfo in windowList {
-        guard let bounds = windowInfo[kCGWindowBounds as String] as? [String: CGFloat],
-              let windowLayer = windowInfo[kCGWindowLayer as String] as? Int,
-              let windowId = windowInfo[kCGWindowNumber as String] as? UInt32 else {
-            continue
-        }
-        
-        if windowLayer != 0 { continue }
-        
-        let x = bounds["X"] ?? 0
-        let y = bounds["Y"] ?? 0
-        let width = bounds["Width"] ?? 0
-        let height = bounds["Height"] ?? 0
-        
-        if mouseLocation.x >= x && mouseLocation.x <= x + width &&
-           mouseLocation.y >= y && mouseLocation.y <= y + height {
-            
-            if let element = retrieveFreshWindowElement(for: windowId) {
-                var subroleRef: CFTypeRef?
-                if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef) == .success {
-                    if let subrole = subroleRef as? String, subrole == kAXStandardWindowSubrole {
-                        return (element: element, windowId: windowId)
-                    }
-                }
-            }
+private func mouseAXPosition() -> CGPoint? {
+    guard let primary = NSScreen.screens.first else { return nil }
+    let mouse = NSEvent.mouseLocation
+    return CGPoint(x: mouse.x, y: primary.frame.maxY - mouse.y)
+}
+
+private func windowCandidateUnderMouse() -> (identity: SnapWindowIdentity, origin: CGPoint, mouse: CGPoint)? {
+    guard let mouse = mouseAXPosition(),
+          let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+    else { return nil }
+    for info in list {
+        guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+              let pid = info[kCGWindowOwnerPID as String] as? Int32, pid > 0,
+              let id = info[kCGWindowNumber as String] as? UInt32, id != 0,
+              let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
+              let x = bounds["X"], let y = bounds["Y"], let w = bounds["Width"], let h = bounds["Height"]
+        else { continue }
+        let rect = CGRect(x: x, y: y, width: w, height: h)
+        if SnapFitPolicy.valid(rect), rect.contains(mouse) {
+            guard pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+            return (SnapWindowIdentity(pid: pid, windowId: id), rect.origin, mouse)
         }
     }
-    
     return nil
 }
 
+func getWindowUnderMouse() -> (element: AXUIElement, windowId: UInt32)? {
+    guard let candidate = windowCandidateUnderMouse(), let element = candidate.identity.refresh() else { return nil }
+    return (element, candidate.identity.windowId)
+}
+
 func onMouseDown(event: NSEvent) {
+    windowMovingOnScreen = nil
+    toLeaveElement = nil
+    toLeaveSectionWindow = nil
+    toLeaveGridRect = nil
     draggedWindowElement = nil
     draggedWindowInitialPosition = nil
-
-    if let preferredLayoutName = spaceLayoutPreferences.getCurrent() {
+    dragMouseMoved = false
+    dragCandidate = windowCandidateUnderMouse()
+    if !isEditing, !isQuickSnapping, !isSnapResizing, appSettings.selectPerDesktopLayout,
+       let preferredLayoutName = spaceLayoutPreferences.getCurrent() {
         userLayouts.currentLayoutName = preferredLayoutName
     }
 }
 
+private weak var editingLayoutWindow: LayoutWindow?
+
 func startEditing() {
-    setIsFitting(false)
+    let layout = userLayouts.currentLayout
+    guard layout.layoutType == .zone else { stopEditing(); return }
+    let overlay = layout.layoutWindow
+    if editingLayoutWindow === overlay && isEditing { return }
+    stopEditing()
+    editingLayoutWindow = overlay
     isEditing = true
-    userLayouts.currentLayout.layoutWindow.startEditing()
+    overlay.startEditing()
 }
 
 func stopEditing() {
     setIsFitting(false)
+    let owner = editingLayoutWindow
+    editingLayoutWindow = nil
     isEditing = false
-    userLayouts.currentLayout.materializedLayoutWindow?.stopEditing()
+    owner?.stopEditing()
 }
 
 @discardableResult
 func toggleEditing() -> Bool {
-    setIsFitting(false)
-    isEditing = !isEditing
-    if isEditing {
-        userLayouts.currentLayout.layoutWindow.startEditing()
-    } else {
-        userLayouts.currentLayout.materializedLayoutWindow?.stopEditing()
-    }
+    if isEditing { stopEditing() } else { startEditing() }
     return isEditing
 }
 
@@ -202,63 +205,36 @@ func getWindowID(from axElement: AXUIElement) -> UInt32? {
     }
 }
 
-private var lastWindowMoveProcessTime: TimeInterval = 0
-private let activeWindowMoveThrottle: TimeInterval = 1.0 / 120.0
-private let idleWindowMoveThrottle: TimeInterval = 0.1
-
-var shouldThrottleWindowMove: Bool {
-    let now = ProcessInfo.processInfo.systemUptime
-    let isDragging = CGEventSource.buttonState(.hidSystemState, button: .left)
-    let minInterval = isDragging ? activeWindowMoveThrottle : idleWindowMoveThrottle
-
-    if now - lastWindowMoveProcessTime < minInterval {
-        return true
-    }
-
-    lastWindowMoveProcessTime = now
-    return false
-}
-
+// AX callbacks originate on a dedicated observer run loop. All state reads
+// and writes are serialized on the main actor. Do not drop the sole move
+// notification for a second window through a global time throttle.
 func onObserverNotification(observer: AXObserver, element: AXUIElement, notification: CFString, refcon: UnsafeMutableRawPointer?) {
-    switch notification as String {
-    case kAXWindowMovedNotification:
-        if isEditing || isSnapResizing { return }
-        if shouldThrottleWindowMove { return }
-
-        var position: CGPoint = .zero
-        var positionRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRef) == .success,
-           let positionValue = positionRef {
-            AXValueGetValue(positionValue as! AXValue, AXValueType.cgPoint, &position)
-        }
-
-        Task { @MainActor in
-            onWindowMoved(observer: observer,
-                          element: element,
-                          notification: notification,
-                          title: "",
-                          position: position)
-        }
-
-    case kAXWindowCreatedNotification:
-        debugLog("New window created, starting to observe it.")
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success else { return }
-        Task { @MainActor in
+    let name = notification as String
+    Task { @MainActor in
+        let requiresWindow = name == kAXWindowMovedNotification || name == kAXWindowResizedNotification
+        guard WindowObserverManager.shared.acceptsCallback(observer: observer, element: element,
+                                                            requiresWindow: requiresWindow) else { return }
+        switch name {
+        case kAXWindowMovedNotification:
+            if isEditing || isSnapResizing || isQuickSnapping {
+                reconcileAssignedGeometry(element: element)
+                return
+            }
+            guard let geometry = getElementSizeAndPosition(element: element),
+                  geometry.position.x.isFinite, geometry.position.y.isFinite else { return }
+            onWindowMoved(observer: observer, element: element, notification: notification,
+                          title: "", position: geometry.position)
+        case kAXWindowResizedNotification:
+            reconcileAssignedGeometry(element: element)
+        case kAXWindowCreatedNotification:
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(element, &pid) == .success else { return }
             WindowObserverManager.shared.observeWindow(pid: pid, element: element)
+        case kAXUIElementDestroyedNotification:
+            WindowObserverManager.shared.handleDestroyedWindow(observer: observer, element: element)
+        default:
+            break
         }
-
-    case kAXUIElementDestroyedNotification:
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success,
-              let windowID = getWindowID(from: element)
-        else { return }
-        Task { @MainActor in
-            WindowObserverManager.shared.forgetWindow(pid: pid, windowID: windowID)
-        }
-
-    default:
-        break
     }
 }
 
@@ -274,7 +250,6 @@ var lastShakeClearTime: TimeInterval = 0
 
 var shakeMagnitudeCount: CGFloat = 0
 
-var justDidMouseUp = false
 
 func getHoveredSectionWindow() -> SectionWindow? {
     debugLog("getHoveredSectionWindow(): isFitting = \(isFitting)")
@@ -293,63 +268,24 @@ func getHoveredSectionWindow() -> SectionWindow? {
     let mouseLocation = NSEvent.mouseLocation
     
     if isFitting {
-        if appSettings.snapHighlightStrategy != .centerProximity && appSettings.prioritizeCenterToSnap {
-            for sectionWindow in userLayouts.currentLayout.layoutWindow.sectionWindows {
-                let screenSize = focusedScreen.frame
-                let bounds = sectionWindow.getBounds(for: focusedScreen)
-                let width = bounds.widthPercentage * screenSize.width
-                let height = bounds.heightPercentage * screenSize.height
-                let x = focusedScreen.frame.origin.x + (bounds.xPercentage * screenSize.width + width / 2) - 50
-                let y = focusedScreen.frame.origin.y + (bounds.yPercentage * screenSize.height + height / 2) - 50
-                
-                if mouseLocation.x > x && mouseLocation.x < x + 100 && mouseLocation.y > y && mouseLocation.y < y + 100 {
-                    hoveredSectionWindow = sectionWindow
-                    break
-                }
-            }
+        let candidates = userLayouts.currentLayout.layoutWindow.sectionWindows.compactMap { section -> (section: SectionWindow, frame: CGRect)? in
+            guard let frame = SnapFitPolicy.usableTarget(section.sectionConfig.getRect(on: focusedScreen), within: focusedScreen.visibleFrame),
+                  frame.contains(mouseLocation) else { return nil }
+            return (section, frame)
         }
-        
+        func distance(_ frame: CGRect) -> CGFloat {
+            hypot(mouseLocation.x - frame.midX, mouseLocation.y - frame.midY)
+        }
+        if appSettings.snapHighlightStrategy != .centerProximity && appSettings.prioritizeCenterToSnap {
+            hoveredSectionWindow = candidates.first {
+                abs(mouseLocation.x - $0.frame.midX) <= 50 && abs(mouseLocation.y - $0.frame.midY) <= 50
+            }?.section
+        }
         if hoveredSectionWindow == nil {
-            let sortedSectionWindows: [SectionWindow]
-            
             if appSettings.snapHighlightStrategy == .centerProximity {
-                sortedSectionWindows = userLayouts.currentLayout.layoutWindow.sectionWindows.sorted {
-                    let screenSize = focusedScreen.frame
-                    let screenOrigin = focusedScreen.frame.origin
-                    
-                    let bounds1 = $0.getBounds(for: focusedScreen)
-                    let center1X = screenOrigin.x + bounds1.xPercentage * screenSize.width + (bounds1.widthPercentage * screenSize.width) / 2
-                    let center1Y = screenOrigin.y + bounds1.yPercentage * screenSize.height + (bounds1.heightPercentage * screenSize.height) / 2
-                    let distance1 = sqrt(pow(mouseLocation.x - center1X, 2) + pow(mouseLocation.y - center1Y, 2))
-                    
-                    let bounds2 = $1.getBounds(for: focusedScreen)
-                    let center2X = screenOrigin.x + bounds2.xPercentage * screenSize.width + (bounds2.widthPercentage * screenSize.width) / 2
-                    let center2Y = screenOrigin.y + bounds2.yPercentage * screenSize.height + (bounds2.heightPercentage * screenSize.height) / 2
-                    let distance2 = sqrt(pow(mouseLocation.x - center2X, 2) + pow(mouseLocation.y - center2Y, 2))
-                    
-                    return distance1 < distance2
-                }
+                hoveredSectionWindow = candidates.min { distance($0.frame) < distance($1.frame) }?.section
             } else {
-                sortedSectionWindows = userLayouts.currentLayout.layoutWindow.sectionWindows.sorted {
-                    let frame1 = $0.window.frame
-                    let frame2 = $1.window.frame
-                    return (frame1.width * frame1.height) < (frame2.width * frame2.height)
-                }
-            }
-            
-            for sectionWindow in sortedSectionWindows {
-                let screenSize = focusedScreen.frame
-                let screenOrigin = focusedScreen.frame.origin
-                let bounds = sectionWindow.getBounds(for: focusedScreen)
-                let width = bounds.widthPercentage * screenSize.width
-                let height = bounds.heightPercentage * screenSize.height
-                let x = screenOrigin.x + bounds.xPercentage * screenSize.width
-                let y = screenOrigin.y + bounds.yPercentage * screenSize.height
-                
-                if mouseLocation.x > x && mouseLocation.x < x + width && mouseLocation.y > y && mouseLocation.y < y + height {
-                    hoveredSectionWindow = sectionWindow
-                    break
-                }
+                hoveredSectionWindow = candidates.min { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }?.section
             }
         }
     }
@@ -366,7 +302,48 @@ func getHoveredSectionWindow() -> SectionWindow? {
 }
 
 func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFString, title: String, position: CGPoint) {
-    guard macsyReady.isReady else { return }
+    guard macsyReady.isReady, !isEditing, !isSnapResizing, !isQuickSnapping else { return }
+    let leftDown = NSEvent.pressedMouseButtons & 1 != 0
+    if leftDown, let candidate = dragCandidate,
+       candidate.identity.matches(element), draggedWindowElement == nil,
+       let mouse = mouseAXPosition() {
+        var role: CFTypeRef?
+        var subrole: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,
+              (role as? String) == kAXWindowRole, (subrole as? String) == kAXStandardWindowSubrole else { return }
+        let dx = mouse.x - candidate.mouse.x, dy = mouse.y - candidate.mouse.y
+        let wx = position.x - candidate.origin.x, wy = position.y - candidate.origin.y
+        // A movement notification alone is not proof of a drag: AX writes also emit it.
+        let pointerDistance = hypot(dx, dy)
+        let windowDistance = hypot(wx, wy)
+        let sameDirection = dx * wx + dy * wy > 0
+        let pending = VerifiedSnap.pending(windowId: candidate.identity.windowId)
+        if (dragMouseMoved || pointerDistance >= 5), pointerDistance >= 3, windowDistance >= 2,
+           sameDirection, (!pending || hypot(dx - wx, dy - wy) <= 20) {
+            draggedWindowElement = element
+            draggedWindowInitialPosition = candidate.origin
+            VerifiedSnap.cancel(candidate.identity)
+            if PlacedWindows.fitResults[candidate.identity.windowId] == .pending || PlacedWindows.fitResults[candidate.identity.windowId] == .restoring {
+                PlacedWindows.fitResults[candidate.identity.windowId] = .failed
+                PlacedWindows.verifiedFrames[candidate.identity.windowId] = CGRect(origin: candidate.origin, size: VerifiedSnap.frame(element)?.size ?? .zero)
+            }
+        }
+    }
+    guard !VerifiedSnap.suppressMove(element: element, position: position) else { return }
+    // An external move must invalidate measured fit even when user-only
+    // fallback is enabled; it must not trigger a size-restoring AX write.
+    if !leftDown && appSettings.onlyFallbackToPreviousSizeWithUserEvent {
+        reconcileAssignedGeometry(element: element)
+        return
+    }
+    if leftDown {
+        guard let draggedWindowElement, let identity = SnapWindowIdentity(draggedWindowElement),
+              identity.matches(element) else {
+            reconcileAssignedGeometry(element: element)
+            return
+        }
+    }
 
     if let movingOnScreen = windowMovingOnScreen {
         if let screen = getFocusedScreen(), screen != movingOnScreen {
@@ -447,7 +424,7 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
         return
     }
     
-    if NSEvent.pressedMouseButtons & 1 != 0 {
+    if leftDown {
         isMovingAWindow = true
         checkSnapKeyOnWindowMoveStart()
         
@@ -459,7 +436,7 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
 
     let currentLayout = userLayouts.currentLayout
 
-    switch currentLayout.layoutType {
+    if leftDown { switch currentLayout.layoutType {
         case .zone:
             if let hoveredSectionWindow = getHoveredSectionWindow() {
                 toLeaveElement = element
@@ -471,7 +448,7 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
                 toLeaveElement = element
                 toLeaveGridRect = currentLayout.gridLayoutWindow?.getSelectionAXRect()
             }
-    }
+    } }
     
     guard let windowId = getWindowID(from: element) else {
         debugLog("Failed to get window ID")
@@ -479,57 +456,32 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
     }
     
     let isPlaced = PlacedWindows.isPlaced(windowId: windowId)
-    let originalSize = OriginalWindowProperties.getWindowSize(for: windowId)
-    
-    if isPlaced && !justDidMouseUp &&
+    if isPlaced, let owner = PlacedWindows.ownerPIDs[windowId],
+       SnapWindowIdentity(element)?.pid != owner { return }
+    if isPlaced &&
         (!appSettings.onlyFallbackToPreviousSizeWithUserEvent || (NSEvent.pressedMouseButtons & 0x1) != 0)
     {
-        if placedWindowMoveStartPosition == nil {
-            placedWindowMoveStartPosition = position
-        }
-        
-        if let startPosition = placedWindowMoveStartPosition {
-            let distanceMoved = sqrt(pow(position.x - startPosition.x, 2) +
-                                     pow(position.y - startPosition.y, 2))
-            
+        let startPosition = (leftDown ? draggedWindowInitialPosition : nil)
+            ?? PlacedWindows.verifiedFrames[windowId]?.origin
+        if let startPosition {
+            let distanceMoved = hypot(position.x - startPosition.x, position.y - startPosition.y)
             if distanceMoved > 10 {
-                placedWindowMoveStartPosition = nil
-                PlacedWindows.unplace(windowId: windowId)
-                
-                if appSettings.fallbackToPreviousSize {
-                    if let originalSize,
-                       case let (currentSize?, currentPosition?) = getWindowSizeAndPosition(from: windowId)
-                    {
-                        let mouseLocation = NSEvent.mouseLocation
-                        let relativeX = (mouseLocation.x - currentPosition.x) / currentSize.width
-
-                        let widthDifference = currentSize.width - originalSize.width
-                        if widthDifference != 0 {
-                            let newXPosition = mouseLocation.x - (originalSize.width * relativeX)
-                            
-                            resizeAndMoveWindow(element: element,
-                                                newPosition: CGPoint(x: newXPosition, y: currentPosition.y),
-                                                newSize: originalSize)
-                        }
-                    } else if let originalSize {
-                        resizeWindow(element: element, newSize: originalSize)
-                        debugLog("Window resized to original size!")
-                    }
-                }
+                detachAssignedWindowAfterMove(element: element, windowId: windowId,
+                                              restoreSize: appSettings.fallbackToPreviousSize,
+                                              mouseX: leftDown ? NSEvent.mouseLocation.x : nil)
             } else {
+                reconcileAssignedGeometry(element: element)
                 return
             }
         }
     }
     
-    justDidMouseUp = false
-    placedWindowMoveStartPosition = nil
-    
-    if isPlaced {
+    if PlacedWindows.isPlaced(windowId: windowId) {
+        reconcileAssignedGeometry(element: element)
         return
     }
     
-    if appSettings.shakeToSnap && !isSwitcherUsed {
+    if leftDown && appSettings.shakeToSnap && !isSwitcherUsed {
         let isSnapKeyPressed = isSnapKeyPressed()
 
         guard !isSnapKeyPressed else { return }
@@ -614,157 +566,227 @@ func getWindowDetails(element: AXUIElement) -> String {
     return details
 }
 
-func isElementResizable(element: AXUIElement) -> Bool {
-    var resizable: DarwinBoolean = true
-    AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &resizable)
-    return resizable.boolValue
+// Called by main-thread mouse, shortcut and observer-delivery paths.
+struct SnapWindowIdentity: Hashable {
+    let pid: pid_t
+    let windowId: UInt32
+
+    init(pid: pid_t, windowId: UInt32) {
+        self.pid = pid
+        self.windowId = windowId
+    }
+
+    init?(_ element: AXUIElement) {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(element, &pid) == .success, pid > 0,
+              let windowId = getWindowID(from: element), windowId != 0 else { return nil }
+        self.pid = pid
+        self.windowId = windowId
+    }
+
+    func matches(_ element: AXUIElement) -> Bool { SnapWindowIdentity(element) == self }
+
+    func refresh() -> AXUIElement? {
+        let app = AXUIElementCreateApplication(pid)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return nil }
+        return windows.first(where: { matches($0) })
+    }
 }
 
-func resizeAndMoveWindow(element: AXUIElement, newPosition: CGPoint, newSize: CGSize, retries: Int = 0, retryParent: Bool = false, useFallback: Bool = true) {
-    if retryParent && !isElementResizable(element: element) {
-        debugLog("Window is not resizable! Trying parent window...")
-        
-        var iterationCount = 0
+private enum VerifiedSnap {
+    private struct Recent {
+        let position: CGPoint
+        let expires: TimeInterval
+    }
+    private static var active: [SnapWindowIdentity: UUID] = [:]
+    private static var recent: [SnapWindowIdentity: Recent] = [:]
 
-        while iterationCount < 5 {
-            iterationCount += 1
-            
-            var result: AXError
-            var parentElementRef: CFTypeRef?
-            
-            result = AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parentElementRef)
-            if result != .success { return }
-            
-            var subroleRef: CFTypeRef?
-            result = AXUIElementCopyAttributeValue(parentElementRef as! AXUIElement, kAXSubroleAttribute as CFString, &subroleRef)
-            if result != .success { return }
-            let subrole = subroleRef as! String
-            
-            let parentElement = parentElementRef as! AXUIElement
-            
-            if subrole == kAXStandardWindowSubrole {
-                return resizeAndMoveWindow(element: parentElement, newPosition: newPosition, newSize: newSize, retries: retries, useFallback: useFallback)
-            }
-        }
-        
-        return
-    }
-    
-    /*
-     * Fix macOS bug!
-     * --------------
-     * macOS has a bug, when you move & resize a window downward, the window is not being resized correctly.
-     * This code fixes this buggy behavior of macOS 😇
-     */
-    if NSScreen.screens.count > 1 {
-        var sizeValue = CGSize(width: newSize.width, height: newSize.height - 10)
-        if let sizeAXValue = AXValueCreate(.cgSize, &sizeValue) {
-            let result = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, sizeAXValue)
-            
-            if result != .success {
-                debugLog("Failed to set window size, error code: \(result.rawValue)")
-                debugLog(getWindowDetails(element: element))
-            }
-        }
-    }
-    
-    var lastPositionResult: AXError = .success
-    var lastSizeResult: AXError = .success
-    
-    for i in 0..<(retries == 0 ? 1 : retries) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + (0.05 * Double(i))) { [element] in
-            var sizeValue: CGSize
-            
-            var positionValue = newPosition
-            if let positionAXValue = AXValueCreate(.cgPoint, &positionValue) {
-                let result = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, positionAXValue)
-                
-                if result != .success {
-                    debugLog("Failed to set window position, error code: \(result.rawValue)")
-                    debugLog(getWindowDetails(element: element))
-                }
-            }
-            
-            sizeValue = newSize
-            if let sizeAXValue = AXValueCreate(.cgSize, &sizeValue) {
-                let result = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, sizeAXValue)
-                
-                if result != .success {
-                    debugLog("Failed to set window size, error code: \(result.rawValue)")
-                    debugLog(getWindowDetails(element: element))
-                }
-            }
-        }
-        
-        if let windowId = getWindowID(from: element),
-           case let (currentSize, currentPosition) = getWindowSizeAndPosition(from: windowId)
-        {
-            if currentSize == newSize && currentPosition == newPosition {
-                return
-            }
-        } else {
-            break
-        }
-    }
-    
-    var positionValue = newPosition
-    if let positionAXValue = AXValueCreate(.cgPoint, &positionValue) {
-        lastPositionResult = AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, positionAXValue)
-    }
-    
-    var sizeValue = newSize
-    if let sizeAXValue = AXValueCreate(.cgSize, &sizeValue) {
-        lastSizeResult = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, sizeAXValue)
+    static func pending(windowId: UInt32) -> Bool {
+        active.keys.contains { $0.windowId == windowId }
     }
 
-    if (lastPositionResult != .success || lastSizeResult != .success) && useFallback {
-        debugLog("Snap operation failed (position: \(lastPositionResult.rawValue), size: \(lastSizeResult.rawValue)), attempting fallback with fresh window element...")
-        
-        if let freshElement = getFocusedWindowAXUIElement() {
-            debugLog("Retrieved fresh window element by ID, retrying snap operation...")
-            resizeAndMoveWindow(element: freshElement, newPosition: newPosition, newSize: newSize, retries: retries, retryParent: retryParent, useFallback: false)
+    static func cancelAll() {
+        active.removeAll()
+        recent.removeAll()
+    }
+
+    static func cancel(_ identity: SnapWindowIdentity) {
+        active.removeValue(forKey: identity)
+        recent.removeValue(forKey: identity)
+    }
+
+    static func suppressMove(element: AXUIElement, position: CGPoint) -> Bool {
+        guard !active.isEmpty || !recent.isEmpty else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        recent = recent.filter { $0.value.expires > now }
+        guard let identity = SnapWindowIdentity(element) else { return false }
+        if active[identity] != nil { return true }
+        guard NSEvent.pressedMouseButtons & 1 == 0, let last = recent[identity] else { return false }
+        // An old notification may still carry the just-completed position
+        // even though an external move already happened. Prefer the current
+        // measured frame, and fail open if it cannot be read.
+        guard let actual = frame(element) else { return false }
+        return SnapFitPolicy.samePosition(last.position, actual.origin)
+    }
+
+    static func resizable(_ element: AXUIElement) -> Bool? {
+        var value: DarwinBoolean = false
+        guard AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &value) == .success
+        else { return nil }
+        return value.boolValue
+    }
+
+    static func frame(_ element: AXUIElement) -> CGRect? {
+        guard let geometry = getElementSizeAndPosition(element: element) else { return nil }
+        let rect = CGRect(origin: geometry.position, size: geometry.size)
+        return SnapFitPolicy.valid(rect) ? rect : nil
+    }
+
+    static func writePosition(_ element: AXUIElement, _ position: CGPoint) -> Bool {
+        var point = position
+        guard let value = AXValueCreate(.cgPoint, &point) else { return false }
+        return AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value) == .success
+    }
+
+    static func writeSize(_ element: AXUIElement, _ size: CGSize) -> Bool {
+        var size = size
+        guard let value = AXValueCreate(.cgSize, &size) else { return false }
+        return AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value) == .success
+    }
+
+    // Live resize and drag restore do not schedule delayed writes.
+    static func immediate(element: AXUIElement, target: CGRect) {
+        guard let identity = SnapWindowIdentity(element) else { return }
+        cancel(identity)
+        guard SnapFitPolicy.valid(target) else { return }
+        let positioned = writePosition(element, target.origin)
+        let sized = resizable(element) == false || writeSize(element, target.size)
+        if !positioned || !sized, let fresh = identity.refresh() {
+            _ = writePosition(fresh, target.origin)
+            if resizable(fresh) != false { _ = writeSize(fresh, target.size) }
+        }
+    }
+
+    static func start(element: AXUIElement, target: CGRect, attempts: Int,
+                      isCurrent: @escaping () -> Bool = { true },
+                      completion: ((SnapFitResult, AXUIElement) -> Void)?) {
+        guard let identity = SnapWindowIdentity(element) else {
+            completion?(.failed, element)
             return
         }
-        
-        if let title = getWindowTitle(from: element) {
-            var currentPosition: CGPoint?
-            var positionRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRef) == .success {
-                var position: CGPoint = .zero
-                AXValueGetValue(positionRef as! AXValue, AXValueType.cgPoint, &position)
-                currentPosition = position
+        cancel(identity)
+        guard SnapFitPolicy.valid(target) else {
+            completion?(.failed, element)
+            return
+        }
+        let token = UUID()
+        active[identity] = token
+        let limit = min(max(attempts, 1), SnapFitPolicy.maximumAttempts)
+        var current = element
+        var previous: CGRect?
+        var count = 0
+
+        func finish(_ result: SnapFitResult, actual: CGRect?) {
+            guard active[identity] == token else { return }
+            active.removeValue(forKey: identity)
+            if let actual {
+                recent[identity] = Recent(position: actual.origin,
+                    expires: ProcessInfo.processInfo.systemUptime + 0.35)
             }
-            
-            if let freshElementInfo = retrieveFreshWindowElementByTitle(title: title, approximatePosition: currentPosition) {
-                debugLog("Retrieved fresh window element by title, retrying snap operation...")
-                resizeAndMoveWindow(element: freshElementInfo.element, newPosition: newPosition, newSize: newSize, retries: retries, retryParent: retryParent, useFallback: false)
+            debugLog("Verified snap: window=\(identity.windowId) result=\(result.rawValue) attempts=\(count) target=\(target) actual=\(String(describing: actual))")
+            completion?(result, current)
+        }
+
+        func attempt() {
+            guard active[identity] == token else { return }
+            guard isCurrent() else { finish(.cancelled, actual: frame(current)); return }
+            if !identity.matches(current) {
+                guard let fresh = identity.refresh() else { finish(.failed, actual: nil); return }
+                current = fresh
+            }
+            if let actual = frame(current), SnapFitPolicy.matches(actual, target) {
+                finish(.exact, actual: actual)
                 return
             }
+            count += 1
+            let canResize = resizable(current)
+            let positioned: Bool
+            let sized: Bool
+            // Alternate ordering for applications clamped at the old location.
+            if count.isMultiple(of: 2) {
+                sized = canResize == false || writeSize(current, target.size)
+                positioned = writePosition(current, target.origin)
+            } else {
+                positioned = writePosition(current, target.origin)
+                sized = canResize == false || writeSize(current, target.size)
+            }
+            let accepted = positioned && sized
+            DispatchQueue.main.asyncAfter(deadline: .now() + SnapFitPolicy.verificationDelay) {
+                guard active[identity] == token else { return }
+                guard isCurrent() else { finish(.cancelled, actual: frame(current)); return }
+                if !identity.matches(current) {
+                    guard let fresh = identity.refresh() else { finish(.failed, actual: nil); return }
+                    current = fresh
+                }
+                let actual = frame(current)
+                if let result = SnapFitPolicy.terminalResult(target: target, actual: actual,
+                    previous: previous, attempts: count, limit: limit,
+                    accepted: accepted, resizable: canResize) {
+                    finish(result, actual: actual)
+                    return
+                }
+                previous = actual
+                if !accepted || actual == nil {
+                    if let fresh = identity.refresh() { current = fresh }
+                }
+                attempt()
+            }
         }
-        
-        debugLog("Fallback failed: could not retrieve fresh window element")
+
+        attempt()
+    }
+}
+
+func isElementResizable(element: AXUIElement) -> Bool {
+    VerifiedSnap.resizable(element) == true
+}
+
+func hasPendingWindowSnap(windowId: UInt32) -> Bool {
+    VerifiedSnap.pending(windowId: windowId)
+}
+
+func cancelPendingWindowSnaps() {
+    VerifiedSnap.cancelAll()
+}
+
+func resizeAndMoveWindow(element: AXUIElement, newPosition: CGPoint, newSize: CGSize,
+                         retries: Int = 0, isCurrent: @escaping () -> Bool = { true }, completion: ((SnapFitResult, AXUIElement) -> Void)? = nil) {
+    let target = CGRect(origin: newPosition, size: newSize)
+    if retries <= 1 && completion == nil {
+        VerifiedSnap.immediate(element: element, target: target)
+    } else {
+        VerifiedSnap.start(element: element, target: target, attempts: retries, isCurrent: isCurrent, completion: completion)
     }
 }
 
 func getElementSizeAndPosition(element: AXUIElement) -> (size: CGSize, position: CGPoint)? {
-    var result: AXError
-    
     var sizeRef: CFTypeRef?
-    result = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &sizeRef)
-    if result != .success {
-        debugLog("Failed to get window size, error code: \(result.rawValue)")
-        return nil
-    }
-    let size = sizeRef as! CGSize
-    
     var positionRef: CFTypeRef?
-    result = AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRef)
-    if result != .success {
-        debugLog("Failed to get window position, error code: \(result.rawValue)")
-        return nil
-    }
-    let position = positionRef as! CGPoint
-    
+    guard AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
+          AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRef) == .success,
+          let sizeRef, let positionRef,
+          CFGetTypeID(sizeRef) == AXValueGetTypeID(),
+          CFGetTypeID(positionRef) == AXValueGetTypeID() else { return nil }
+    let sizeValue = sizeRef as! AXValue
+    let positionValue = positionRef as! AXValue
+    var size = CGSize.zero
+    var position = CGPoint.zero
+    guard AXValueGetType(sizeValue) == .cgSize,
+          AXValueGetType(positionValue) == .cgPoint,
+          AXValueGetValue(sizeValue, .cgSize, &size),
+          AXValueGetValue(positionValue, .cgPoint, &position) else { return nil }
     return (size, position)
 }
 
@@ -801,41 +823,282 @@ extension NSScreen {
     }
 }
 
-func moveWindowToMatch(element: AXUIElement, targetWindow: NSWindow, targetScreen: NSScreen? = nil, sectionConfig: SectionConfig? = nil, retries: Int = 10) {
-    guard let position = getAXPosition(for: targetWindow) else { return }
-    
-    var newPosition: CGPoint = position
-    var newSize: CGSize = targetWindow.frame.size
-    
+func moveWindowToMatch(element: AXUIElement, targetWindow: NSWindow, targetScreen: NSScreen? = nil,
+                       sectionConfig: SectionConfig? = nil, retries: Int = 4,
+                       completion: ((SnapFitResult, AXUIElement) -> Void)? = nil) {
+    let target: CGRect
     if let targetScreen, let sectionConfig {
-        let rect = sectionConfig.getAXRect(on: targetScreen)
-        newPosition = rect.origin
-        newSize = rect.size
+        target = sectionConfig.getAXRect(on: targetScreen)
+    } else if let position = getAXPosition(for: targetWindow) {
+        target = CGRect(origin: position, size: targetWindow.frame.size)
+    } else {
+        if let identity = SnapWindowIdentity(element) { VerifiedSnap.cancel(identity) }
+        completion?(.failed, element)
+        return
     }
-    
-    resizeAndMoveWindow(element: element,
-                        newPosition: newPosition,
-                        newSize: newSize,
-                        retries: retries)
+    resizeAndMoveWindow(element: element, newPosition: target.origin, newSize: target.size,
+                        retries: retries, completion: completion)
 }
 
 func resizeWindow(element: AXUIElement, newSize: CGSize) {
-    var sizeValue = newSize
-    let sizeAXValue = AXValueCreate(.cgSize, &sizeValue)
-    
-    if let sizeAXValue = sizeAXValue {
-        let result = AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, sizeAXValue)
-        
-        if result != .success {
-            debugLog("Failed to set window size, error code: \(result.rawValue) Retrying with fresh window element...")
+    guard let identity = SnapWindowIdentity(element), newSize.width.isFinite,
+          newSize.height.isFinite, newSize.width > 0, newSize.height > 0 else { return }
+    VerifiedSnap.cancel(identity)
+    if !VerifiedSnap.writeSize(element, newSize), let fresh = identity.refresh() {
+        _ = VerifiedSnap.writeSize(fresh, newSize)
+    }
+}
 
-            if let freshElement = getFocusedWindowAXUIElement() {
-                debugLog("Retrieved fresh window element by ID, retrying resize operation...")
-                resizeWindow(element: freshElement, newSize: newSize)
-                return
+// A layout's assignment is separate from the measured fit. Capture once per
+// assignment lifecycle, and retain it even when a constrained resize fails.
+func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
+                        target: CGRect, screenNumber: Int, workspaceNumber: Int,
+                        layoutName: String, sectionNumber: Int) {
+    guard let identity = SnapWindowIdentity(element), identity.windowId == windowId,
+          let layout = userLayouts.layouts[layoutName],
+          let screen = resolveScreen(screenNumber: screenNumber),
+          let space = SpaceLayoutPreferences.getSpaceContext(on: screen),
+          space.number == workspaceNumber,
+          isWindowVisibleForSnap(identity),
+          let goal = SnapFitPolicy.usableTarget(target, within: visibleAXRect(on: screen)) else { return }
+    if sectionNumber >= 0 {
+        guard layout.layoutType == .zone, layout.sectionConfigs[sectionNumber] != nil else { return }
+    } else {
+        guard layout.layoutType == .grid else { return }
+    }
+    if let previousOwner = PlacedWindows.ownerPIDs[windowId], previousOwner != identity.pid {
+        forgetAssignedWindow(pid: previousOwner, windowId: windowId)
+    }
+    if PlacedWindows.ownerPIDs[windowId] == nil {
+        guard let original = VerifiedSnap.frame(element) else { return }
+        OriginalWindowProperties.windowSizeMap[windowId] = original.size
+        OriginalWindowProperties.windowPositionMap[windowId] = original.origin
+    }
+    let revision = layout.geometryRevision
+    let visible = visibleAXRect(on: screen)
+    let assignmentIsCurrent = {
+        guard let currentScreen = resolveScreen(screenNumber: screenNumber),
+              SpaceLayoutPreferences.getSpaceContext(on: currentScreen)?.id == space.id,
+              isWindowVisibleForSnap(identity) else { return false }
+        return userLayouts.layouts[layoutName] === layout && layout.geometryRevision == revision
+            && SnapFitPolicy.matches(visibleAXRect(on: currentScreen), visible)
+    }
+    PlacedWindows.place(windowId: windowId, screenNumber: screenNumber, workspaceNumber: workspaceNumber,
+                        spaceID: space.id, layoutName: layoutName, sectionNumber: sectionNumber, element: element, ownerPID: identity.pid, fit: .pending)
+    resizeAndMoveWindow(element: element, newPosition: goal.origin, newSize: goal.size,
+                        retries: 4, isCurrent: assignmentIsCurrent) { result, resolved in
+        guard PlacedWindows.ownerPIDs[windowId] == identity.pid else { return }
+        guard identity.matches(resolved) else {
+            PlacedWindows.fitResults[windowId] = .failed
+            return
+        }
+        guard assignmentIsCurrent() else {
+            PlacedWindows.fitResults[windowId] = .failed
+            PlacedWindows.verifiedFrames[windowId] = VerifiedSnap.frame(resolved)
+            return
+        }
+        PlacedWindows.elements[windowId] = resolved
+        guard let actual = VerifiedSnap.frame(resolved) else {
+            PlacedWindows.fitResults[windowId] = .failed
+            PlacedWindows.verifiedFrames.removeValue(forKey: windowId)
+            return
+        }
+        PlacedWindows.verifiedFrames[windowId] = actual
+        if result == .exact && !SnapFitPolicy.matches(actual, goal) {
+            PlacedWindows.fitResults[windowId] = .failed
+        } else if result == .limited && !SnapFitPolicy.samePosition(actual.origin, goal.origin) {
+            PlacedWindows.fitResults[windowId] = .failed
+        } else {
+            PlacedWindows.fitResults[windowId] = result == .cancelled ? .failed : result
+        }
+    }
+}
+
+// CG on-screen identity is a conservative visibility gate. It permits
+// intentional moves across active displays, but not writes after a window
+// disappears onto an inactive Space. It is not a private per-window Space API.
+func isWindowVisibleForSnap(_ identity: SnapWindowIdentity) -> Bool {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    guard let visible = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return false }
+    return visible.contains {
+        ($0[kCGWindowNumber as String] as? UInt32) == identity.windowId &&
+        ($0[kCGWindowOwnerPID as String] as? Int32) == identity.pid
+    }
+}
+
+func visibleAXRect(on screen: NSScreen) -> CGRect {
+    let visible = screen.visibleFrame
+    let primaryTop = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
+    return CGRect(x: visible.minX, y: primaryTop - visible.maxY, width: visible.width, height: visible.height)
+}
+
+// Resolve only the recorded owner; never move a stale AX element belonging to another window.
+func assignedWindowElement(windowId: UInt32) -> AXUIElement? {
+    guard let pid = PlacedWindows.ownerPIDs[windowId] else { return nil }
+    let identity = SnapWindowIdentity(pid: pid, windowId: windowId)
+    if let element = PlacedWindows.elements[windowId], identity.matches(element) {
+        return element
+    }
+    guard let fresh = identity.refresh() else { return nil }
+    PlacedWindows.elements[windowId] = fresh
+    return fresh
+}
+
+// Detach membership immediately, but keep recovery if the best-effort
+// size restore does not actually succeed. Never issue delayed drag writes.
+func detachAssignedWindowAfterMove(element: AXUIElement, windowId: UInt32,
+                                  restoreSize: Bool, mouseX: CGFloat?) {
+    guard let identity = SnapWindowIdentity(element), identity.windowId == windowId,
+          PlacedWindows.ownerPIDs[windowId] == identity.pid else { return }
+    VerifiedSnap.cancel(identity)
+    PlacedWindows.detachMembership(windowId: windowId)
+    PlacedWindows.fitResults[windowId] = .failed
+    PlacedWindows.verifiedFrames.removeValue(forKey: windowId)
+    guard restoreSize else {
+        forgetAssignedWindow(pid: identity.pid, windowId: windowId)
+        return
+    }
+    guard let originalSize = OriginalWindowProperties.getWindowSize(for: windowId),
+          let current = VerifiedSnap.frame(element) else { return }
+    if !SnapFitPolicy.sameSize(current.size, originalSize) {
+        var origin = current.origin
+        if let mouseX, mouseX.isFinite {
+            let fraction = min(max((mouseX - current.minX) / max(current.width, 1), 0), 1)
+            origin.x = mouseX - originalSize.width * fraction
+        }
+        let target = CGRect(origin: origin, size: originalSize)
+        guard SnapFitPolicy.valid(target) else { return }
+        VerifiedSnap.immediate(element: element, target: target)
+    }
+    if let actual = VerifiedSnap.frame(element), SnapFitPolicy.sameSize(actual.size, originalSize) {
+        forgetAssignedWindow(pid: identity.pid, windowId: windowId)
+    }
+}
+
+func restoreAssignedWindow(element: AXUIElement, windowId: UInt32) {
+    guard let identity = SnapWindowIdentity(element), identity.windowId == windowId,
+          PlacedWindows.ownerPIDs[windowId] == identity.pid,
+          let size = OriginalWindowProperties.getWindowSize(for: windowId),
+          let position = OriginalWindowProperties.getWindowPosition(for: windowId) else { return }
+    PlacedWindows.fitResults[windowId] = .restoring
+    resizeAndMoveWindow(element: element, newPosition: position, newSize: size, retries: 4) { result, resolved in
+        guard PlacedWindows.ownerPIDs[windowId] == identity.pid else { return }
+        if result == .exact, identity.matches(resolved),
+           let actual = VerifiedSnap.frame(resolved),
+           SnapFitPolicy.matches(actual, CGRect(origin: position, size: size)) {
+            PlacedWindows.unplace(windowId: windowId)
+            OriginalWindowProperties.windowSizeMap.removeValue(forKey: windowId)
+            OriginalWindowProperties.windowPositionMap.removeValue(forKey: windowId)
+        } else {
+            PlacedWindows.fitResults[windowId] = .failed
+            if identity.matches(resolved), let actual = VerifiedSnap.frame(resolved) {
+                PlacedWindows.verifiedFrames[windowId] = actual
             }
         }
     }
+}
+
+// Do not let an old numeric section silently refer to a different zone.
+// A missing mapping detaches membership but leaves the recovery snapshot alive.
+// A restore is independent of layout geometry and must not be cancelled here.
+func reconcileLayoutAssignments(layoutName: String, renamedTo: String? = nil,
+                                sectionMapping: [Int: Int]? = nil, deleted: Bool = false) {
+    let affected = PlacedWindows.layouts.filter { $0.value == layoutName }.map { $0.key }
+    for id in affected {
+        guard let pid = PlacedWindows.ownerPIDs[id],
+              let section = PlacedWindows.windows[id] else { continue }
+        let restoring = PlacedWindows.fitResults[id] == .restoring
+        if !restoring {
+            VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: id))
+            if sectionMapping != nil || deleted || PlacedWindows.fitResults[id] == .pending {
+                PlacedWindows.fitResults[id] = .failed
+            }
+            if let element = PlacedWindows.elements[id],
+               SnapWindowIdentity(element) == SnapWindowIdentity(pid: pid, windowId: id),
+               let frame = VerifiedSnap.frame(element) {
+                PlacedWindows.verifiedFrames[id] = frame
+            }
+        }
+        if deleted {
+            PlacedWindows.detachMembership(windowId: id)
+        } else if let sectionMapping {
+            if let updated = sectionMapping[section] {
+                PlacedWindows.windows[id] = updated
+            } else {
+                PlacedWindows.detachMembership(windowId: id)
+            }
+        }
+        if let renamedTo, PlacedWindows.isPlaced(windowId: id) {
+            PlacedWindows.layouts[id] = renamedTo
+        }
+    }
+}
+
+// Invalidate affected membership before applying a committed geometry change.
+// A missing AX element or display must not leave an old exact fit eligible for cycling.
+func invalidateAssignedFit(windowId: UInt32) {
+    guard PlacedWindows.canLinkedResize(windowId: windowId),
+          let pid = PlacedWindows.ownerPIDs[windowId] else { return }
+    VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: windowId))
+    PlacedWindows.fitResults[windowId] = .failed
+    if let element = assignedWindowElement(windowId: windowId), let actual = VerifiedSnap.frame(element) {
+        PlacedWindows.verifiedFrames[windowId] = actual
+    } else {
+        PlacedWindows.verifiedFrames.removeValue(forKey: windowId)
+    }
+}
+
+// Resize events only invalidate measured fit, never launch another AX write.
+func reconcileAssignedGeometry(element: AXUIElement) {
+    guard let identity = SnapWindowIdentity(element),
+          PlacedWindows.ownerPIDs[identity.windowId] == identity.pid,
+          PlacedWindows.isVerifiedMember(windowId: identity.windowId),
+          !VerifiedSnap.pending(windowId: identity.windowId),
+          let previous = PlacedWindows.verifiedFrames[identity.windowId] else { return }
+    let actual = VerifiedSnap.frame(element)
+    if let actual, SnapFitPolicy.matches(actual, previous) { return }
+    PlacedWindows.fitResults[identity.windowId] = .failed
+    PlacedWindows.verifiedFrames[identity.windowId] = actual
+}
+
+// Never let an old delayed snap continue after leaving its bound Space.
+// Explicit restores can lack membership; conservatively cancel in-flight
+// restore writes on any Space switch, keeping the recovery snapshot.
+func invalidatePendingSnapsForSpaceChange() {
+    for (id, pid) in Array(PlacedWindows.ownerPIDs) {
+        let fit = PlacedWindows.fitResults[id]
+        guard fit == .pending || fit == .restoring else { continue }
+        if fit == .pending,
+           let screenNumber = PlacedWindows.screens[id], let spaceID = PlacedWindows.spaceIDs[id],
+           let screen = resolveScreen(screenNumber: screenNumber),
+           SpaceLayoutPreferences.getSpaceContext(on: screen)?.id == spaceID { continue }
+        VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: id))
+        PlacedWindows.fitResults[id] = .failed
+        PlacedWindows.verifiedFrames.removeValue(forKey: id)
+    }
+}
+
+// Display topology changes may move windows independently of MacsyZones.
+func invalidateAssignmentsForScreenChange() {
+    for (id, pid) in Array(PlacedWindows.ownerPIDs) {
+        VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: id))
+        PlacedWindows.fitResults[id] = .failed
+        PlacedWindows.verifiedFrames.removeValue(forKey: id)
+        PlacedWindows.detachMembership(windowId: id)
+    }
+}
+
+func forgetAssignedWindow(pid: pid_t, windowId: UInt32) {
+    VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: windowId))
+    guard PlacedWindows.ownerPIDs[windowId] == pid else { return }
+    PlacedWindows.unplace(windowId: windowId)
+    OriginalWindowProperties.windowSizeMap.removeValue(forKey: windowId)
+    OriginalWindowProperties.windowPositionMap.removeValue(forKey: windowId)
+}
+
+func forgetAssignedWindows(pid: pid_t) {
+    let ids = PlacedWindows.ownerPIDs.filter { $0.value == pid }.map { $0.key }
+    for id in ids { forgetAssignedWindow(pid: pid, windowId: id) }
 }
 
 func retrieveFreshWindowElement(for windowId: UInt32) -> AXUIElement? {
@@ -953,17 +1216,27 @@ func getFocusedWindowAXUIElement() -> AXUIElement? {
 }
 
 func onMouseDragged(event: NSEvent) {
+    dragMouseMoved = true
 }
 
 func onMouseUp(event: NSEvent) {
     guard macsyReady.isReady else { return }
+    defer {
+        draggedWindowElement = nil
+        draggedWindowInitialPosition = nil
+        dragCandidate = nil
+        dragMouseMoved = false
+        toLeaveElement = nil
+        toLeaveSectionWindow = nil
+        toLeaveGridRect = nil
+    }
 
     // Hide the layout switcher regardless of mode (actualMode or directMode).
     layoutSwitcherPanel.hide()
 
     movingWindowInfo = nil
+    windowMovingOnScreen = nil
     isMovingAWindow = false
-    placedWindowMoveStartPosition = nil
     previousPosition = nil
     previousVelocity = nil
     previousTime = nil
@@ -973,8 +1246,10 @@ func onMouseUp(event: NSEvent) {
           isFitting
     else { return }
 
-    if isEditing || isSnapResizing || isQuickSnapping {
+    if isEditing || isSnapResizing || isQuickSnapping || draggedWindowElement == nil {
         setIsFitting(false)
+        userLayouts.currentLayout.hide()
+        return
     }
 
     let currentLayout = userLayouts.currentLayout
@@ -991,13 +1266,8 @@ func onMouseUp(event: NSEvent) {
 }
 
 private func handleZoneMouseUp() {
-    if let hoveredSectionWindow = getHoveredSectionWindow() {
-        toLeaveSectionWindow = hoveredSectionWindow
-    }
-
-    // Mirror handleGridMouseUp: resolve the element from multiple fallback sources
-    // so snap still works even if onWindowMoved didn't set toLeaveElement.
-    toLeaveElement = toLeaveElement ?? draggedWindowElement ?? getFocusedWindowAXUIElement()
+    toLeaveSectionWindow = getHoveredSectionWindow()
+    toLeaveElement = draggedWindowElement
 
     guard let window = toLeaveElement else {
         setIsFitting(false)
@@ -1016,23 +1286,18 @@ private func handleZoneMouseUp() {
 
     if let sectionWindow = toLeaveSectionWindow {
         if isFitting {
-            OriginalWindowProperties.update(windowID: windowId)
-
-            moveWindowToMatch(element: window, targetWindow: sectionWindow.window)
-
-            if let (screenNumber, workspaceNumber) = SpaceLayoutPreferences.getCurrentScreenAndSpace() {
-                PlacedWindows.place(windowId: windowId,
-                                    screenNumber: screenNumber,
-                                    workspaceNumber: workspaceNumber,
-                                    layoutName: userLayouts.currentLayoutName,
-                                    sectionNumber: sectionWindow.number,
-                                    element: toLeaveElement!)
+            if let (screenNumber, workspaceNumber) = SpaceLayoutPreferences.getCurrentScreenAndSpace(),
+               let screen = resolveScreen(screenNumber: screenNumber) {
+                snapAssignedWindow(element: window, windowId: windowId,
+                                   target: sectionWindow.sectionConfig.getAXRect(on: screen),
+                                   screenNumber: screenNumber, workspaceNumber: workspaceNumber,
+                                   layoutName: userLayouts.currentLayoutName, sectionNumber: sectionWindow.number)
             }
-
-            justDidMouseUp = true
         }
 
         setIsFitting(false)
+        toLeaveElement = nil
+        toLeaveSectionWindow = nil
         userLayouts.currentLayout.materializedLayoutWindow?.hide()
     } else {
         setIsFitting(false)
@@ -1046,7 +1311,7 @@ private func handleGridMouseUp() {
     let gridLayoutWindow = userLayouts.currentLayout.gridLayoutWindow
 
     gridLayoutWindow?.updateSelectionToMousePosition()
-    toLeaveElement = toLeaveElement ?? draggedWindowElement ?? getFocusedWindowAXUIElement()
+    toLeaveElement = draggedWindowElement
     toLeaveGridRect = gridLayoutWindow?.getSelectionAXRect()
 
     guard let window = toLeaveElement else {
@@ -1072,25 +1337,11 @@ private func handleGridMouseUp() {
     }
 
     if isFitting {
-        OriginalWindowProperties.update(windowID: windowId)
-
-        resizeAndMoveWindow(
-            element: window,
-            newPosition: snapRect.origin,
-            newSize: snapRect.size,
-            retries: 10
-        )
-
         if let (screenNumber, workspaceNumber) = SpaceLayoutPreferences.getCurrentScreenAndSpace() {
-            PlacedWindows.place(windowId: windowId,
-                                screenNumber: screenNumber,
-                                workspaceNumber: workspaceNumber,
-                                layoutName: userLayouts.currentLayoutName,
-                                sectionNumber: -1,
-                                element: window)
+            snapAssignedWindow(element: window, windowId: windowId, target: snapRect,
+                               screenNumber: screenNumber, workspaceNumber: workspaceNumber,
+                               layoutName: userLayouts.currentLayoutName, sectionNumber: -1)
         }
-
-        justDidMouseUp = true
     }
 
     setIsFitting(false)
@@ -1109,7 +1360,9 @@ func cycleWindowsInZone(forward: Bool) {
     }
     
     // Check if the focused window is placed in a zone
-    guard PlacedWindows.isPlaced(windowId: focusedWindowId) else {
+    guard PlacedWindows.isVerifiedMember(windowId: focusedWindowId),
+          let focusedIdentity = SnapWindowIdentity(focusedElement),
+          PlacedWindows.ownerPIDs[focusedWindowId] == focusedIdentity.pid else {
         debugLog("Focused window is not placed in any zone")
         return
     }
@@ -1144,11 +1397,30 @@ func cycleWindowsInZone(forward: Bool) {
     debugLog("Cycled \(forward ? "forward" : "backward") to window \(targetWindow.windowId)")
 }
 
+// A historical assignment is not authority to move/raise a window on a
+// different desktop. Require a current display/Space and visible CG identity.
+func assignedWindowInActiveScope(windowId: UInt32, screenNumber: Int, spaceID: UInt64) -> AXUIElement? {
+    guard PlacedWindows.screens[windowId] == screenNumber,
+          PlacedWindows.spaceIDs[windowId] == spaceID,
+          let screen = resolveScreen(screenNumber: screenNumber),
+          SpaceLayoutPreferences.getSpaceContext(on: screen)?.id == spaceID,
+          let pid = PlacedWindows.ownerPIDs[windowId],
+          let element = assignedWindowElement(windowId: windowId),
+          let actual = VerifiedSnap.frame(element),
+          SnapFitPolicy.usableTarget(actual, within: visibleAXRect(on: screen)) != nil,
+          isWindowVisibleForSnap(SnapWindowIdentity(pid: pid, windowId: windowId)) else { return nil }
+    if PlacedWindows.isVerifiedMember(windowId: windowId) {
+        reconcileAssignedGeometry(element: element)
+        guard PlacedWindows.isVerifiedMember(windowId: windowId) else { return nil }
+    }
+    return element
+}
+
 func getWindowsInSameZone(as windowId: UInt32) -> [(windowId: UInt32, element: AXUIElement)] {
-    guard let sectionNumber = PlacedWindows.windows[windowId],
+    guard let sectionNumber = PlacedWindows.windows[windowId], sectionNumber >= 0,
           let layoutName = PlacedWindows.layouts[windowId],
           let screenNumber = PlacedWindows.screens[windowId],
-          let workspaceNumber = PlacedWindows.workspaces[windowId] else {
+          let spaceID = PlacedWindows.spaceIDs[windowId] else {
         return []
     }
     
@@ -1156,12 +1428,12 @@ func getWindowsInSameZone(as windowId: UInt32) -> [(windowId: UInt32, element: A
     
     for (otherWindowId, otherSectionNumber) in PlacedWindows.windows {
         // Check if window is in the same zone (section, layout, screen, workspace)
-        if otherSectionNumber == sectionNumber,
+        if PlacedWindows.isVerifiedMember(windowId: otherWindowId), otherSectionNumber == sectionNumber,
            PlacedWindows.layouts[otherWindowId] == layoutName,
            PlacedWindows.screens[otherWindowId] == screenNumber,
-           PlacedWindows.workspaces[otherWindowId] == workspaceNumber,
-           let element = PlacedWindows.elements[otherWindowId] {
-            
+           let element = assignedWindowInActiveScope(windowId: otherWindowId, screenNumber: screenNumber, spaceID: spaceID) {
+            reconcileAssignedGeometry(element: element)
+            guard PlacedWindows.isVerifiedMember(windowId: otherWindowId) else { continue }
             windowsInZone.append((windowId: otherWindowId, element: element))
         }
     }

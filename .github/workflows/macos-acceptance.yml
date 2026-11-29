@@ -1,0 +1,80 @@
+name: macOS acceptance
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: macos-acceptance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  native-build:
+    name: Native macOS build
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify source and toolchain
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git diff --check
+          git rev-parse HEAD
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+      - name: Build unsigned Debug application
+        run: |
+          set -euo pipefail
+          xcodebuild -project MacsyZones.xcodeproj -scheme MacsyZones \
+            -configuration Debug -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/macsy-derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Verify actual built bundle
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/macsy-derived/Build/Products/Debug/MacsyZones.app"
+          test -x "$app/Contents/MacOS/MacsyZones"
+          python3 scripts/check_custom_edition.py "$app"
+  regression:
+    name: Full source regression
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify source and toolchain
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git rev-parse HEAD
+          swift --version
+      - name: Run every existing regression entry point
+        run: |
+          set -uo pipefail
+          failed=0
+          for test in scripts/check_snap_fit_policy.sh scripts/check_snap_coordinator.sh scripts/check_lazy_lifecycle.sh scripts/check_quicksnapper_lifecycle.sh scripts/check_layout_journal.sh; do
+            echo "::group::$test"
+            if bash "$test"; then
+              echo "PASS: $test"
+            else
+              echo "::error::FAIL: $test"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          if ! python3 scripts/check_custom_edition.py; then
+            failed=1
+          fi
+          test "$failed" -eq 0

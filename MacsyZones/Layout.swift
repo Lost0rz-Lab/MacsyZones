@@ -105,22 +105,22 @@ enum PositioningPreset: Hashable {
     
     var tooltip: String {
         switch self {
-        case .leftHalf: return "Left Half"
-        case .rightHalf: return "Right Half"
-        case .topHalf: return "Top Half"
-        case .bottomHalf: return "Bottom Half"
-        case .topLeft: return "Top Left Quarter"
-        case .topRight: return "Top Right Quarter"
-        case .bottomLeft: return "Bottom Left Quarter"
-        case .bottomRight: return "Bottom Right Quarter"
-        case .leftThird: return "Left Third"
-        case .centerThirdVertical: return "Center Third (Vertical)"
-        case .rightThird: return "Right Third"
-        case .topThird: return "Top Third"
-        case .centerThirdHorizontal: return "Center Third (Horizontal)"
-        case .bottomThird: return "Bottom Third"
-        case .center: return "Center"
-        case .fullScreen: return "Full Screen"
+        case .leftHalf: return NSLocalizedString("Left Half", comment: "Positioning preset")
+        case .rightHalf: return NSLocalizedString("Right Half", comment: "Positioning preset")
+        case .topHalf: return NSLocalizedString("Top Half", comment: "Positioning preset")
+        case .bottomHalf: return NSLocalizedString("Bottom Half", comment: "Positioning preset")
+        case .topLeft: return NSLocalizedString("Top Left Quarter", comment: "Positioning preset")
+        case .topRight: return NSLocalizedString("Top Right Quarter", comment: "Positioning preset")
+        case .bottomLeft: return NSLocalizedString("Bottom Left Quarter", comment: "Positioning preset")
+        case .bottomRight: return NSLocalizedString("Bottom Right Quarter", comment: "Positioning preset")
+        case .leftThird: return NSLocalizedString("Left Third", comment: "Positioning preset")
+        case .centerThirdVertical: return NSLocalizedString("Center Third (Vertical)", comment: "Positioning preset")
+        case .rightThird: return NSLocalizedString("Right Third", comment: "Positioning preset")
+        case .topThird: return NSLocalizedString("Top Third", comment: "Positioning preset")
+        case .centerThirdHorizontal: return NSLocalizedString("Center Third (Horizontal)", comment: "Positioning preset")
+        case .bottomThird: return NSLocalizedString("Bottom Third", comment: "Positioning preset")
+        case .center: return NSLocalizedString("Center", comment: "Positioning preset")
+        case .fullScreen: return NSLocalizedString("Full Screen", comment: "Positioning preset")
         }
     }
     
@@ -658,20 +658,19 @@ class SectionWindow: Hashable, ObservableObject {
     @Published var windowSize: CGSize = .zero
     
     var editorWindow: NSWindow!
-    var layoutWindow: LayoutWindow!
+    weak var layoutWindow: LayoutWindow!
     var window: NSWindow!
     var sectionConfig: SectionConfig
     var editorWindowDelegate: EditorSectionWindowDelegate?
     
-    var isEditing: Bool { layoutWindow.isEditing }
+    var isEditing: Bool { layoutWindow?.isEditing ?? false }
     
-    let onDelete: ((SectionWindow) -> Void)
+    private var disposed = false
 
     init(number: Int, layoutWindow: LayoutWindow, sectionConfig: SectionConfig, onDelete: @escaping ((SectionWindow) -> Void)) {
         self.number = number
         self.sectionConfig = sectionConfig
         self.layoutWindow = layoutWindow
-        self.onDelete = onDelete
         
         let contentRect = sectionConfig.getRect()
         self.windowSize = contentRect.size
@@ -715,7 +714,8 @@ class SectionWindow: Hashable, ObservableObject {
         editorWindow.standardWindowButton(.zoomButton)?.isHidden = false
         
         let editorSectionView = EditorSectionView(
-            onDelete: { [unowned self] in
+            onDelete: { [weak self] in
+                guard let self, !self.disposed else { return }
                 onDelete(self)
             },
             sectionWindow: self,
@@ -732,7 +732,23 @@ class SectionWindow: Hashable, ObservableObject {
         editorWindow.orderOut(nil)
     }
     
+    func dispose() {
+        guard !disposed else { return }
+        disposed = true
+        editorWindow.delegate = nil
+        editorWindowDelegate = nil
+        for child in [window, editorWindow].compactMap({ $0 }) {
+            child.parent?.removeChildWindow(child)
+            child.orderOut(nil)
+            child.contentView = nil
+            child.isReleasedWhenClosed = false
+            child.close()
+        }
+        layoutWindow = nil
+    }
+
     func reset(sectionConfig: SectionConfig) {
+        guard !disposed else { return }
         number = sectionConfig.number!
         self.sectionConfig = sectionConfig
         
@@ -795,7 +811,6 @@ struct EditorBarView: View {
     var onSave: () -> Void
     var onCancel: () -> Void
     
-    @State var showNotProDialog = false
     
     var isSmartGapEnabled: Bool {
         _ = layoutWindow.zoneLayoutVersion
@@ -854,13 +869,7 @@ struct EditorBarView: View {
         .padding(.horizontal, 15)
         .fixedSize(horizontal: false, vertical: true)
         .background(BlurredWindowBackground(material: .hudWindow, blendingMode: .behindWindow).cornerRadius(26).padding(.horizontal, 7))
-        .alert(isPresented: $showNotProDialog) {
-            Alert(
-                title: Text("Omg! 😊"),
-                message: Text("You must buy MacsyZones Pro to unlock this feature."),
-                dismissButton: .default(Text("OK"))
-            )
-        }
+
     }
 }
 
@@ -904,13 +913,15 @@ class LayoutWindow: ObservableObject {
     @Published var zoneLayoutVersion: Int = 0
 
     var nextNumber: Int {
-        if unsavedNewSectionConfigs.count > 0 {
-            return (unsavedNewSectionConfigs.values.compactMap { $0.number ?? 0 }.max() ?? 0) + 1
-        }
-        return (sectionConfigs.values.compactMap { $0.number ?? 0 }.max() ?? 0) + 1
+        // Never recycle a committed zone's number during the same edit.
+        let occupied = Array(sectionConfigs.keys) + Array(unsavedNewSectionConfigs.keys)
+            + unsavedRemovedSectionWindows.map { $0.number }
+        return (occupied.max() ?? 0) + 1
     }
     
     var isShown = false
+    private var visibilityRevision = UUID()
+    private var editingRevision: UUID?
 
     init(name: String, sectionConfigs: [SectionConfig]) {
         self.name = name
@@ -941,12 +952,12 @@ class LayoutWindow: ObservableObject {
         
         let hostingView = NSHostingView(rootView: EditorBarView(
             layoutWindow: self, 
-            onNewSection: onNewSection, 
+            onNewSection: { [weak self] in self?.onNewSection() },
             onSmartPadding: { [weak self] in
                 self?.applySmartPadding()
             },
-            onSave: onSave, 
-            onCancel: onCancel
+            onSave: { [weak self] in self?.onSave() },
+            onCancel: { [weak self] in self?.onCancel() }
         ))
         editorBarWindow.contentView = hostingView
         editorBarHostingView = hostingView
@@ -961,7 +972,7 @@ class LayoutWindow: ObservableObject {
         
         for i in 0..<sectionConfigs.count {
             let sectionConfig = sectionConfigs[i]
-            let sectionWindow = SectionWindow(number: sectionConfig.number!, layoutWindow: self, sectionConfig: sectionConfig, onDelete: onSectionDelete)
+            let sectionWindow = SectionWindow(number: sectionConfig.number!, layoutWindow: self, sectionConfig: sectionConfig, onDelete: { [weak self] section in self?.onSectionDelete(unowned: section) })
             
             self.sectionConfigs[sectionConfig.number!] = sectionConfig
             sectionWindows.append(sectionWindow)
@@ -1146,14 +1157,20 @@ class LayoutWindow: ObservableObject {
     func handleMouseMoved(event: NSEvent) {
         guard appSettings.showSnapResizersOnHover,
               appSettings.snapResize,
-              !isFitting, !isEditing,
+              !isFitting, !isEditing, !isSnapResizing,
               userLayouts.currentLayout.materializedLayoutWindow === self
         else { return }
 
         debugLog("LayoutWindow.handleMouseMoved(): currentLayout: \(userLayouts.currentLayout.name)")
         
         let mouseLocation = NSEvent.mouseLocation
-        let resizerRectsWithInfo = calculateSnapResizerRectsWithInfo()
+        guard let screen = getFocusedScreen(), screen.frame.contains(mouseLocation) else {
+            if !isShown { hideImmediately() }
+            return
+        }
+        // Hidden overlays can retain frames from another display. Derive
+        // hover geometry from committed normalized zones on this display.
+        let resizerRectsWithInfo = calculateSnapResizerRectsWithInfo(on: screen)
 
         debugLog("resizerRectsWithInfo: \(resizerRectsWithInfo.map { rectKey($0.rect) })")
 
@@ -1192,11 +1209,17 @@ class LayoutWindow: ObservableObject {
         
         for (key, snapResizer) in activeSnapResizers {
             if !newActiveKeys.contains(key) {
-                snapResizer.orderOut(nil)
+                snapResizer.retire()
+            } else if !snapResizer.isVisible {
+                snapResizer.alphaValue = 1
+                snapResizer.orderFront(nil)
             }
         }
         
         activeSnapResizers = activeSnapResizers.filter { newActiveKeys.contains($0.key) }
+        for resizer in sectionResizers where !activeSnapResizers.values.contains(where: { $0 === resizer }) {
+            resizer.retire()
+        }
         sectionResizers = sectionResizers.filter { resizer in
             activeSnapResizers.values.contains(where: { $0 === resizer })
         }
@@ -1207,6 +1230,8 @@ class LayoutWindow: ObservableObject {
     }
 
     func hasVisibleSnappedWindow(in relatedSections: [RelatedSection]) -> Bool {
+        guard let screen = getFocusedScreen(), let screenNumber = getScreenNumber(screen: screen),
+              let space = SpaceLayoutPreferences.getSpaceContext(on: screen) else { return false }
         let onScreenWindowIDs: Set<UInt32> = {
             guard let windowList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
                 return []
@@ -1225,11 +1250,17 @@ class LayoutWindow: ObservableObject {
         let sectionNumbers = Set(relatedSections.map { $0.sectionWindow.number })
 
         for (windowId, sectionNumber) in PlacedWindows.windows {
-            guard sectionNumbers.contains(sectionNumber) else { continue }
-            guard PlacedWindows.layouts[windowId] == name else { continue }
-            guard onScreenWindowIDs.contains(windowId) else { continue }
+            guard sectionNumbers.contains(sectionNumber), PlacedWindows.canLinkedResize(windowId: windowId) else { continue }
+            guard PlacedWindows.layouts[windowId] == name,
+                  PlacedWindows.screens[windowId] == screenNumber,
+                  PlacedWindows.spaceIDs[windowId] == space.id,
+                  PlacedWindows.isVerifiedMember(windowId: windowId),
+                  onScreenWindowIDs.contains(windowId),
+                  let element = assignedWindowInActiveScope(windowId: windowId, screenNumber: screenNumber, spaceID: space.id),
+                  let geometry = getElementSizeAndPosition(element: element),
+                  SnapFitPolicy.usableTarget(CGRect(origin: geometry.position, size: geometry.size), within: visibleAXRect(on: screen)) != nil else { continue }
 
-            if let element = PlacedWindows.elements[windowId] {
+            do {
                 var minimizedValue: AnyObject?
                 if AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &minimizedValue) == .success,
                    let isMinimized = minimizedValue as? Bool, isMinimized {
@@ -1256,7 +1287,7 @@ class LayoutWindow: ObservableObject {
         return false
     }
 
-    func calculateSnapResizerRectsWithInfo() -> [(rect: NSRect, relatedSections: [RelatedSection], mode: SnapResizerMode)] {
+    func calculateSnapResizerRectsWithInfo(on screen: NSScreen) -> [(rect: NSRect, relatedSections: [RelatedSection], mode: SnapResizerMode)] {
         var result: [(rect: NSRect, relatedSections: [RelatedSection], mode: SnapResizerMode)] = []
         let verticalButtonWidth: CGFloat = 8
         let verticalButtonHeight: CGFloat = 50
@@ -1264,9 +1295,11 @@ class LayoutWindow: ObservableObject {
         let horizontalButtonHeight: CGFloat = 8
         
         for sectionWindow in sectionWindows {
-            let sectionFrame = sectionWindow.window.frame
+            let sectionFrame = (SnapFitPolicy.usableTarget(sectionWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
+            guard SnapFitPolicy.valid(sectionFrame) else { continue }
             for otherSectionWindow in sectionWindows where otherSectionWindow !== sectionWindow {
-                let otherSectionFrame = otherSectionWindow.window.frame
+                let otherSectionFrame = (SnapFitPolicy.usableTarget(otherSectionWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
+                guard SnapFitPolicy.valid(otherSectionFrame) else { continue }
                 let sectionRight = sectionFrame.maxX
                 let sectionTop = sectionFrame.minY
                 let sectionBottom = sectionFrame.maxY
@@ -1285,7 +1318,8 @@ class LayoutWindow: ObservableObject {
                     let xGapToButton: CGFloat = xGap / 2
                     var relatedSections: [RelatedSection] = []
                     for possibleRelatedWindow in sectionWindows {
-                        let possibleFrame = possibleRelatedWindow.window.frame
+                        let possibleFrame = (SnapFitPolicy.usableTarget(possibleRelatedWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
+                        guard SnapFitPolicy.valid(possibleFrame) else { continue }
                         if abs(sectionRight - possibleFrame.minX) <= appSettings.snapResizeThreshold ||
                             abs(otherLeft - possibleFrame.maxX) <= appSettings.snapResizeThreshold {
                             relatedSections.append(.init(sectionWindow: possibleRelatedWindow,
@@ -1298,7 +1332,8 @@ class LayoutWindow: ObservableObject {
                 }
             }
             for otherSectionWindow in sectionWindows where otherSectionWindow !== sectionWindow {
-                let otherSectionFrame = otherSectionWindow.window.frame
+                let otherSectionFrame = (SnapFitPolicy.usableTarget(otherSectionWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
+                guard SnapFitPolicy.valid(otherSectionFrame) else { continue }
                 let sectionLeft = sectionFrame.minX
                 let sectionRight = sectionFrame.maxX
                 let sectionBottom = sectionFrame.minY
@@ -1317,7 +1352,8 @@ class LayoutWindow: ObservableObject {
                     let yGapToButton: CGFloat = yGap / 2
                     var relatedSections: [RelatedSection] = []
                     for possibleRelatedWindow in sectionWindows {
-                        let possibleFrame = possibleRelatedWindow.window.frame
+                        let possibleFrame = (SnapFitPolicy.usableTarget(possibleRelatedWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) ?? .zero)
+                        guard SnapFitPolicy.valid(possibleFrame) else { continue }
                         if abs(sectionBottom - possibleFrame.maxY) <= appSettings.snapResizeThreshold ||
                            abs(otherTop - possibleFrame.minY) <= appSettings.snapResizeThreshold
                         {
@@ -1344,6 +1380,8 @@ class LayoutWindow: ObservableObject {
         
         if !isUnsaved {
             unsavedRemovedSectionWindows.append(sectionWindow)
+        } else {
+            sectionWindow.dispose()
         }
         
         sectionConfigs.removeValue(forKey: number)
@@ -1359,7 +1397,7 @@ class LayoutWindow: ObservableObject {
         let number = nextNumber
         var newSectionConfig = SectionConfig.defaultSection
         newSectionConfig.number = number
-        let sectionWindow = SectionWindow(number: number, layoutWindow: self, sectionConfig: newSectionConfig, onDelete: onSectionDelete)
+        let sectionWindow = SectionWindow(number: number, layoutWindow: self, sectionConfig: newSectionConfig, onDelete: { [weak self] section in self?.onSectionDelete(unowned: section) })
         sectionWindows.append(sectionWindow)
         
         sectionWindow.editorWindow.orderFront(nil)
@@ -1371,69 +1409,56 @@ class LayoutWindow: ObservableObject {
     }
     
     func onSave() {
-        let focusedScreen = getFocusedScreen()
-        
-        for number in unsavedNewSectionConfigs.keys {
-            guard let newSectionConfig = unsavedNewSectionConfigs[number] else { continue }
-            sectionConfigs[number] = newSectionConfig
-        }
+        guard isEditing, let layout = userLayouts.layouts[name],
+              layout === userLayouts.currentLayout, layout.materializedLayoutWindow === self,
+              layout.geometryRevision == editingRevision,
+              !sectionWindows.isEmpty else { return }
 
-        for number in sectionConfigs.keys {
-            guard var sectionConfig = sectionConfigs[number] else { continue }
-            guard let sectionWindow = sectionWindows.first(where: { $0.number == number }) else { continue }
-            
-            let width = sectionWindow.editorWindow.frame.size.width
-            let height = sectionWindow.editorWindow.frame.size.height
-            
-            var x: CGFloat
-            let y: CGFloat
-            
-            var screenSize: CGSize
-            
-            if let screen = sectionWindow.editorWindow.screen {
-                let windowFrame = sectionWindow.editorWindow.frame
-                let screenFrame = screen.frame
-                screenSize = screenFrame.size
-                
-                x = windowFrame.origin.x - screenFrame.origin.x
-                y = windowFrame.origin.y - screenFrame.origin.y
-            } else {
-                guard let focusedScreen else { continue }
-                
-                screenSize = focusedScreen.frame.size
-                
-                x = sectionWindow.editorWindow.frame.origin.x
-                y = sectionWindow.editorWindow.frame.origin.y
-            }
-            
-            sectionConfig.heightPercentage = height / screenSize.height
-            sectionConfig.widthPercentage = width / screenSize.width
-            sectionConfig.xPercentage = x / screenSize.width
-            sectionConfig.yPercentage = y / screenSize.height
-            
-            self.sectionConfigs[number] = sectionConfig
-            sectionWindow.reset(sectionConfig: sectionConfig)
+        // Stage a complete numbered snapshot; no mutation of the committed
+        // layout, assignment ledger or draft until persistence succeeds.
+        var configs: [Int: SectionConfig] = [:]
+        var mapping: [Int: Int] = [:]
+        let ordered = sectionWindows.sorted { $0.number < $1.number }
+        for (index, section) in ordered.enumerated() {
+            let oldNumber = section.number
+            let frame = section.editorWindow.frame
+            guard let screen = section.editorWindow.screen,
+                  SnapFitPolicy.valid(frame), SnapFitPolicy.valid(screen.frame),
+                  var config = unsavedNewSectionConfigs[oldNumber] ?? sectionConfigs[oldNumber],
+                  mapping[oldNumber] == nil else { return }
+            let number = index + 1
+            config.number = number
+            config.widthPercentage = frame.width / screen.frame.width
+            config.heightPercentage = frame.height / screen.frame.height
+            config.xPercentage = (frame.minX - screen.frame.minX) / screen.frame.width
+            config.yPercentage = (frame.minY - screen.frame.minY) / screen.frame.height
+            configs[number] = config
+            mapping[oldNumber] = number
         }
-        
-        userLayouts.layouts[name]?.sectionConfigs = sectionConfigs
-        
-        userLayouts.save()
-        
+        guard userLayouts.persistZoneEdit(name: name, configs: configs) else { return }
+        for section in ordered {
+            if let number = mapping[section.number], let config = configs[number] {
+                section.reset(sectionConfig: config)
+            }
+        }
+        layout.sectionConfigs = configs
+        reconcileLayoutAssignments(layoutName: name, sectionMapping: mapping)
+        for removed in unsavedRemovedSectionWindows {
+            removed.dispose()
+        }
         unsavedNewSectionConfigs.removeAll()
         unsavedNewSectionWindows.removeAll()
         unsavedRemovedSectionWindows.removeAll()
-        
         macsyStopEditing()
-        
-        userLayouts.layouts[name]?.reArrange()
     }
-    
+
     func onCancel() {
         macsyStopEditing()
     }
     
     func show(showLayouts: Bool = true, showSnapResizers: Bool = false, showSwitcher: Bool = true) {
         let wasShwon = isShown
+        visibilityRevision = UUID()
         isShown = true
 
         if appSettings.enableLayoutSwitcher && showLayouts && showSwitcher,
@@ -1470,6 +1495,14 @@ class LayoutWindow: ObservableObject {
             for sectionWindow in sortedSectionWindows {
                 sectionWindow.editorWindow.orderOut(nil)
                 sectionWindow.reset(sectionConfig: sectionWindow.sectionConfig)
+                // Use the same usable area as the AX snap target; editor geometry remains raw.
+                if let screen = getFocusedScreen() {
+                    guard let shown = SnapFitPolicy.usableTarget(sectionWindow.sectionConfig.getRect(on: screen), within: screen.visibleFrame) else {
+                        sectionWindow.window.orderOut(nil)
+                        continue
+                    }
+                    sectionWindow.window.setFrame(shown, display: true, animate: false)
+                }
                 sectionWindow.window.alphaValue = 0
                 
                 NSAnimationContext.runAnimationGroup { context in
@@ -1496,6 +1529,7 @@ class LayoutWindow: ObservableObject {
             let horizontalButtonWidth: CGFloat = 50
             let horizontalButtonHeight: CGFloat = 8
             
+            for resizer in sectionResizers where !resizer.isMouseOverResizer { resizer.retire() }
             sectionResizers = sectionResizers.filter { $0.isMouseOverResizer }
             
             for sectionWindow in sectionWindows {
@@ -1598,17 +1632,39 @@ class LayoutWindow: ObservableObject {
         }
     }
 
+    // Synchronous hard hide for selection/topology changes. Unlike the
+    // animated hide, this also invalidates every tracked hover control.
+    func hideImmediately() {
+        cancelLinkedResize(for: self)
+        visibilityRevision = UUID()
+        isShown = false
+        let controls = sectionResizers + Array(activeSnapResizers.values)
+        sectionResizers.removeAll()
+        activeSnapResizers.removeAll()
+        for control in controls { control.retire() }
+        for section in sectionWindows {
+            section.isHovered = false
+            section.window.orderOut(nil)
+            section.editorWindow.orderOut(nil)
+        }
+        window.orderOut(nil)
+        editorBarWindow.orderOut(nil)
+    }
+
     func hide() {
+        cancelLinkedResize(for: self)
+        let revision = UUID()
+        visibilityRevision = revision
         isShown = false
         layoutSwitcherPanel.hide()
         
+        // Dispose synchronously before removing tracking.
         for sectionResizer in sectionResizers {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.35
-                sectionResizer.animator().alphaValue = 0
-            }, completionHandler: {
+            if sectionResizer.isMouseOverResizer {
                 sectionResizer.orderOut(nil)
-            })
+            } else {
+                sectionResizer.retire()
+            }
         }
         sectionResizers = sectionResizers.filter { $0.isMouseOverResizer }
         
@@ -1616,7 +1672,8 @@ class LayoutWindow: ObservableObject {
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.35
                 sectionWindow.window.animator().alphaValue = 0
-            }, completionHandler: {
+            }, completionHandler: { [weak self] in
+                guard let self, self.visibilityRevision == revision, !self.isShown else { return }
                 sectionWindow.window.orderOut(nil)
                 sectionWindow.editorWindow.orderOut(nil)
             })
@@ -1625,7 +1682,8 @@ class LayoutWindow: ObservableObject {
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.35
             window.animator().alphaValue = 0
-        }, completionHandler: {
+        }, completionHandler: { [weak self] in
+            guard let self, self.visibilityRevision == revision, !self.isShown else { return }
             self.window.orderOut(nil)
         })
         
@@ -1633,6 +1691,9 @@ class LayoutWindow: ObservableObject {
     }
     
     func startEditing() {
+        cancelLinkedResize(for: self)
+        visibilityRevision = UUID()
+        editingRevision = userLayouts.layouts[name]?.geometryRevision
         isEditing = true
         
         sectionWindows.sort {
@@ -1664,6 +1725,7 @@ class LayoutWindow: ObservableObject {
     
     func stopEditing() {
         isEditing = false
+        editingRevision = nil
         
         for sectionWindow in sectionWindows {
             sectionWindow.stopEditing()
@@ -1692,7 +1754,8 @@ class LayoutWindow: ObservableObject {
         }
         
         for unsavedSectionWindow in unsavedNewSectionWindows {
-            sectionWindows.removeAll(where: { $0.number == unsavedSectionWindow.number })
+            sectionWindows.removeAll(where: { $0 === unsavedSectionWindow })
+            unsavedSectionWindow.dispose()
         }
         
         unsavedNewSectionConfigs.removeAll()
@@ -1710,11 +1773,28 @@ class LayoutWindow: ObservableObject {
     }
     
     func closeAllWindows() {
-        for sectionWindow in sectionWindows {
-            sectionWindow.window.close()
-            sectionWindow.editorWindow.close()
+        cancelLinkedResize(for: self)
+        visibilityRevision = UUID()
+        isShown = false
+        if let monitor = mouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMonitor = nil
         }
-        
+        let resizers = sectionResizers + Array(activeSnapResizers.values)
+        sectionResizers.removeAll()
+        activeSnapResizers.removeAll()
+        for resizer in resizers { resizer.retire() }
+        let sections = sectionWindows + unsavedNewSectionWindows + unsavedRemovedSectionWindows
+        sectionWindows.removeAll()
+        unsavedNewSectionWindows.removeAll()
+        unsavedRemovedSectionWindows.removeAll()
+        unsavedNewSectionConfigs.removeAll()
+        for section in sections { section.dispose() }
+        editorBarHostingView = nil
+        editorBarWindow.contentView = nil
+        window.contentView = nil
+        window.isReleasedWhenClosed = false
+        editorBarWindow.isReleasedWhenClosed = false
         window.close()
         editorBarWindow.close()
     }
@@ -1744,6 +1824,17 @@ enum SnapResizerMode {
     case horizontal
 }
 
+private weak var activeLinkedResizer: SnapResizer?
+
+func cancelLinkedResize(for overlay: LayoutWindow? = nil) {
+    guard let resizer = activeLinkedResizer else {
+        if overlay == nil { isSnapResizing = false }
+        return
+    }
+    if let overlay, !resizer.belongs(to: overlay) { return }
+    resizer.cancelResizeSession(hideOverlay: overlay == nil)
+}
+
 class SnapResizer: NSWindow {
     var relatedSections: [RelatedSection] = []
     var mode: SnapResizerMode = .vertical
@@ -1755,13 +1846,79 @@ class SnapResizer: NSWindow {
     
     var resizeDelay = 0.1
     var resizeTask: DispatchWorkItem? = nil
+    private var resizeSession: UUID?
+    private var resizeLayout: UserLayout?
+    private var resizeRevision: UUID?
+    private var resizeScreenNumber: Int?
+    private var resizeVisibleFrame: CGRect?
+    private var resizeScreenFrame: CGRect?
+    private var liveResizedIDs: Set<UInt32> = []
+    private var resizeSpaceNumber: Int?
+    private var resizeSpaceID: UInt64?
+    private var retired = false
+
+    func retire() {
+        guard !retired else { return }
+        retired = true
+        cancelResizeSession(hideOverlay: false)
+        orderOut(nil)
+        contentView = nil
+        relatedSections.removeAll()
+        isReleasedWhenClosed = false
+        close()
+    }
+
+    func belongs(to overlay: LayoutWindow) -> Bool {
+        resizeLayout?.materializedLayoutWindow === overlay
+    }
+
+    func cancelResizeSession(hideOverlay: Bool) {
+        guard resizeSession != nil else { return }
+        let overlay = resizeLayout?.materializedLayoutWindow
+        finishResizeSession()
+        if hideOverlay { overlay?.hide() }
+    }
+
+    private func validResizeContext() -> (UserLayout, NSScreen)? {
+        guard let layout = resizeLayout, let revision = resizeRevision,
+              let number = resizeScreenNumber, let visible = resizeVisibleFrame,
+              let full = resizeScreenFrame,
+              userLayouts.layouts[layout.name] === layout,
+              userLayouts.currentLayout === layout, layout.geometryRevision == revision,
+              let screen = resolveScreen(screenNumber: number),
+              let space = resizeSpaceID, SpaceLayoutPreferences.getSpaceContext(on: screen)?.id == space,
+              activeLinkedResizer === self,
+              SnapFitPolicy.matches(screen.visibleFrame, visible),
+              SnapFitPolicy.matches(screen.frame, full) else { return nil }
+        return (layout, screen)
+    }
+
+    private func finishResizeSession() {
+        resizeTask?.cancel()
+        resizeTask = nil
+        // Immediate live writes have no completion. Never leave abandoned
+        // windows marked pending or verified against an uncommitted layout.
+        for id in liveResizedIDs where PlacedWindows.fitResults[id] == .pending && !hasPendingWindowSnap(windowId: id) {
+            PlacedWindows.fitResults[id] = .failed
+            PlacedWindows.verifiedFrames.removeValue(forKey: id)
+        }
+        liveResizedIDs.removeAll()
+        resizeSession = nil
+        resizeLayout = nil
+        resizeRevision = nil
+        resizeScreenNumber = nil
+        resizeVisibleFrame = nil
+        resizeScreenFrame = nil
+        resizeSpaceNumber = nil
+        resizeSpaceID = nil
+        if activeLinkedResizer === self {
+            activeLinkedResizer = nil
+            isSnapResizing = false
+        }
+    }
     
     var isMouseOverResizer = false
 
-    typealias MouseUpTaskParam = [(element: AXUIElement, window: NSWindow, screen: NSScreen, sectionConfig: SectionConfig)]
-
-    var mouseUpTask: DispatchWorkItem?
-    var mouseUpTaskParam: MouseUpTaskParam?
     
     init(width: CGFloat, height: CGFloat, relatedSections: [RelatedSection], mode: SnapResizerMode, isMouseOverResizer: Bool = false) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: width, height: height),
@@ -1789,9 +1946,30 @@ class SnapResizer: NSWindow {
     }
     
     override func mouseDown(with event: NSEvent) {
+        guard !retired else { return }
+        cancelLinkedResize()
+        finishResizeSession()
+        draggedOnce = false
+        let layout = userLayouts.currentLayout
+        guard layout.layoutType == .zone,
+              let overlay = layout.materializedLayoutWindow,
+              !relatedSections.isEmpty,
+              relatedSections.allSatisfy({ $0.sectionWindow.layoutWindow === overlay && layout.sectionConfigs[$0.sectionWindow.number] != nil }),
+              let screen = getFocusedScreen(), let number = getScreenNumber(screen: screen),
+              let space = SpaceLayoutPreferences.getSpaceContext(on: screen),
+              self.screen == screen else { return }
+        resizeLayout = layout
+        resizeRevision = layout.geometryRevision
+        resizeScreenNumber = number
+        resizeVisibleFrame = screen.visibleFrame
+        resizeScreenFrame = screen.frame
+        resizeSpaceNumber = space.number
+        resizeSpaceID = space.id
+        resizeSession = UUID()
+        activeLinkedResizer = self
         isSnapResizing = true
         
-        for sectionResizer in userLayouts.currentLayout.layoutWindow.sectionResizers
+        for sectionResizer in overlay.sectionResizers
         where sectionResizer !== self {
             sectionResizer.orderOut(nil)
         }
@@ -1813,127 +1991,124 @@ class SnapResizer: NSWindow {
     }
     
     override func mouseUp(with event: NSEvent) {
-        isSnapResizing = false
-        
-        userLayouts.currentLayout.layoutWindow.hide()
-        
-        if !draggedOnce {
+        guard resizeSession != nil else { return }
+        resizeTask?.cancel()
+        resizeTask = nil
+        let overlay = resizeLayout?.materializedLayoutWindow
+        defer {
+            finishResizeSession()
+            overlay?.hide()
+        }
+        guard draggedOnce, let (layout, screen) = validResizeContext(),
+              let scopeScreen = resizeScreenNumber, let scopeSpace = resizeSpaceID,
+              let scopeNumber = SpaceLayoutPreferences.getSpaceContext(on: screen)?.number else { return }
+
+        // Compute every new zone from the same captured display before
+        // mutating layout revision or resetting any overlay.
+        let originalConfigs = layout.sectionConfigs
+        var configs = originalConfigs
+        for related in relatedSections {
+            let section = related.sectionWindow
+            guard let config = configs[section.number],
+                  SnapFitPolicy.valid(section.window.frame) else { return }
+            configs[section.number] = config.getUpdated(for: section.window, on: screen)
+        }
+        layout.sectionConfigs = configs
+        userLayouts.save()
+        guard userLayouts.lastSaveError == nil else {
+            layout.sectionConfigs = originalConfigs
+            for related in relatedSections {
+                if let config = originalConfigs[related.sectionWindow.number] {
+                    related.sectionWindow.reset(sectionConfig: config)
+                }
+            }
+            userLayouts.reportSaveFailure()
             return
         }
-        
-        guard let focusedScreen = getFocusedScreen() else { return }
-        
-        let sectionConfigs = userLayouts.currentLayout.sectionConfigs
-        
-        for relatedSection in relatedSections {
-            let sectionWindow = relatedSection.sectionWindow
-            guard let sectionConfig = sectionConfigs[relatedSection.sectionWindow.number]
-            else { continue }
-            
-            let newSectionConfig = sectionConfig.getUpdated(for: sectionWindow.window,
-                                                            on: focusedScreen)
-            
-            userLayouts.currentLayout.sectionConfigs[relatedSection.sectionWindow.number] = newSectionConfig
-            sectionWindow.reset(sectionConfig: newSectionConfig)
-        }
-        
-        userLayouts.save()
 
-        for param in mouseUpTaskParam ?? [] {
-            moveWindowToMatch(element: param.element,
-                              targetWindow: param.window,
-                              targetScreen: param.screen,
-                              sectionConfig: param.sectionConfig)
+        let placed = PlacedWindows.windows
+        let layoutName = layout.name
+        for related in relatedSections {
+            let number = related.sectionWindow.number
+            guard let config = configs[number] else { continue }
+            related.sectionWindow.reset(sectionConfig: config)
+            for (windowId, sectionNumber) in placed where sectionNumber == number {
+                guard PlacedWindows.canLinkedResize(windowId: windowId),
+                      PlacedWindows.layouts[windowId] == layoutName else { continue }
+                // Shared template changes invalidate all affected members;
+                // only this gesture's visible display/Space receives writes.
+                let element = assignedWindowInActiveScope(windowId: windowId, screenNumber: scopeScreen, spaceID: scopeSpace)
+                let eligible = PlacedWindows.isVerifiedMember(windowId: windowId) || liveResizedIDs.contains(windowId)
+                invalidateAssignedFit(windowId: windowId)
+                guard eligible, let element else { continue }
+                snapAssignedWindow(element: element, windowId: windowId, target: config.getAXRect(on: screen),
+                                   screenNumber: scopeScreen, workspaceNumber: scopeNumber,
+                                   layoutName: layoutName, sectionNumber: number)
+            }
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        draggedOnce = true
-        
-        guard let focusedScreen = getFocusedScreen() else { return }
-        let focusedScreenNumber = getScreenNumber(screen: focusedScreen)
-        
-        debugLog("SnapResizer.mouseDragged(): focusedScreen: \(focusedScreen), number: \(getScreenNumber(screen: focusedScreen) ?? -1)")
-        
-        resizerX += event.deltaX
-        resizerY -= event.deltaY
+        guard let session = resizeSession else { return }
+        guard let (layout, screen) = validResizeContext() else {
+            let overlay = resizeLayout?.materializedLayoutWindow
+            finishResizeSession()
+            overlay?.hide()
+            return
+        }
+        let horizontalAxis = mode == .vertical
+        let growing = relatedSections.filter { horizontalAxis ? $0.direction == .left : $0.direction == .bottom }
+        let shrinking = relatedSections.filter { horizontalAxis ? $0.direction == .right : $0.direction == .top }
+        guard growing.count + shrinking.count == relatedSections.count else { return }
+        let dimension: (RelatedSection) -> CGFloat = {
+            horizontalAxis ? $0.sectionWindow.window.frame.width : $0.sectionWindow.window.frame.height
+        }
+        guard let delta = SnapFitPolicy.linkedResizeDelta(
+            requested: horizontalAxis ? event.deltaX : -event.deltaY,
+            growing: growing.map(dimension), shrinking: shrinking.map(dimension)),
+            delta != 0 else { return }
 
-        if mode == .vertical {
+        draggedOnce = true
+        if horizontalAxis {
+            resizerX += delta
             setFrameOrigin(NSPoint(x: resizerX, y: frame.origin.y))
         } else {
+            resizerY += delta
             setFrameOrigin(NSPoint(x: frame.origin.x, y: resizerY))
         }
-
-        for relatedSection in relatedSections {
-            var sectionFrame = relatedSection.sectionWindow.window.frame
-            
-            switch relatedSection.direction {
-            case .left:
-                let newWidth = max(0, sectionFrame.width + event.deltaX)
-                sectionFrame.size.width = newWidth
-                break
-                
-            case .right:
-                let newX = sectionFrame.origin.x + event.deltaX
-                let newWidth = max(0, sectionFrame.width - event.deltaX)
-                sectionFrame.origin.x = newX
-                sectionFrame.size.width = newWidth
-                break
-                
-            case .top:
-                let newY = sectionFrame.origin.y - event.deltaY
-                let newHeight = max(0, sectionFrame.size.height + event.deltaY)
-                sectionFrame.origin.y = newY
-                sectionFrame.size.height = newHeight
-                break
-                
-            case .bottom:
-                let newHeight = max(0, sectionFrame.size.height - event.deltaY)
-                sectionFrame.size.height = newHeight
-                break
+        for related in relatedSections {
+            var rect = related.sectionWindow.window.frame
+            switch related.direction {
+            case .left: rect.size.width += delta
+            case .right: rect.origin.x += delta; rect.size.width -= delta
+            case .top: rect.origin.y += delta; rect.size.height -= delta
+            case .bottom: rect.size.height += delta
             }
-            
-            relatedSection.sectionWindow.window.setFrame(sectionFrame, display: true, animate: false)
+            related.sectionWindow.window.setFrame(rect, display: true, animate: false)
         }
-        
+
         resizeTask?.cancel()
-        
-        resizeTask = DispatchWorkItem {
-            var mouseUpTaskParam: MouseUpTaskParam = []
-
-            for relatedSection in self.relatedSections {
+        resizeTask = DispatchWorkItem { [weak self] in
+            guard let self, isSnapResizing, self.resizeSession == session,
+                  self.validResizeContext() != nil else { return }
+            for related in self.relatedSections {
+                let section = related.sectionWindow
+                let config = section.sectionConfig.getUpdated(for: section.window, on: screen)
                 for (windowId, sectionNumber) in PlacedWindows.windows {
-                    guard let element = PlacedWindows.elements[windowId] else { continue }
-                    
-                    let sectionWindow = relatedSection.sectionWindow
-                    
-                    if sectionWindow.number != sectionNumber { continue }
-                    if PlacedWindows.layouts[windowId] != relatedSection.sectionWindow.layoutWindow.name { continue }
-                    
-                    guard let screenNumber = PlacedWindows.screens[windowId] else { continue }
-
-                    debugLog("resizerTask: screenNumber: \(screenNumber), focusedScreenNumber: \(focusedScreenNumber ?? -1)")
-                    
-                    if focusedScreenNumber != screenNumber {
-                        guard let screen = resolveScreen(screenNumber: screenNumber) else { continue }
-                        
-                        let sectionConfig = sectionWindow.sectionConfig.getUpdated(for: sectionWindow.window, on: focusedScreen)
-                        
-                        moveWindowToMatch(element: element,
-                                          targetWindow: sectionWindow.window,
-                                          targetScreen: screen,
-                                          sectionConfig: sectionConfig,
-                                          retries: 1)
-                        
-                        mouseUpTaskParam.append((element: element, window: sectionWindow.window, screen: screen, sectionConfig: sectionConfig))
-                    } else {
-                        moveWindowToMatch(element: element, targetWindow: sectionWindow.window, retries: 1)
-                        mouseUpTaskParam.append((element: element, window: sectionWindow.window, screen: focusedScreen, sectionConfig: sectionWindow.sectionConfig))
-                    }
+                    guard sectionNumber == section.number,
+                          PlacedWindows.layouts[windowId] == layout.name,
+                          PlacedWindows.canLinkedResize(windowId: windowId),
+                          PlacedWindows.isVerifiedMember(windowId: windowId) || self.liveResizedIDs.contains(windowId),
+                          let screenNumber = self.resizeScreenNumber,
+                          let spaceID = self.resizeSpaceID,
+                          let element = assignedWindowInActiveScope(windowId: windowId, screenNumber: screenNumber, spaceID: spaceID),
+                          let target = SnapFitPolicy.usableTarget(config.getAXRect(on: screen), within: visibleAXRect(on: screen)) else { continue }
+                    self.liveResizedIDs.insert(windowId)
+                    PlacedWindows.fitResults[windowId] = .pending
+                    resizeAndMoveWindow(element: element, newPosition: target.origin, newSize: target.size, retries: 1)
                 }
             }
         }
-        
         if let resizeTask {
             DispatchQueue.main.asyncAfter(deadline: .now() + resizeDelay, execute: resizeTask)
         }
@@ -1944,11 +2119,29 @@ struct SnapResizerView: View {
     var relatedSections: [RelatedSection] = []
     var isMouseOverResizer = false
     var mode: SnapResizerMode = .vertical
-    
-    @State private var isHovering = false
+
+    @State private var hoverToken: UUID?
     @State private var hoverWorkItem: DispatchWorkItem?
+    @State private var cursorPushed = false
+    @State private var previewShown = false
     let hoverDelay: TimeInterval = 0.3
-    
+
+    private func endHover(hidePreview: Bool) {
+        hoverToken = nil
+        hoverWorkItem?.cancel()
+        hoverWorkItem = nil
+        if cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
+        if previewShown && hidePreview && !isSnapResizing,
+           let overlay = relatedSections.first?.sectionWindow.layoutWindow,
+           userLayouts.currentLayout.materializedLayoutWindow === overlay {
+            overlay.hide()
+        }
+        previewShown = false
+    }
+
     var body: some View {
         GeometryReader { geometry in
             Rectangle().fill(Color.white.opacity(0.2))
@@ -1958,41 +2151,31 @@ struct SnapResizerView: View {
                 .contentShape(.rect)
                 .onHover { hovering in
                     guard isMouseOverResizer else { return }
-                    
-                    if hovering {
-                        isHovering = true
-                        
-                        let workItem = DispatchWorkItem {
-                            if isHovering {
-                                if mode == .vertical {
-                                    NSCursor.resizeLeftRight.push()
-                                } else {
-                                    NSCursor.resizeUpDown.push()
-                                }
-                                if !isSnapResizing {
-                                    userLayouts.currentLayout.layoutWindow.show(showSwitcher: false)
-                                    
-                                    for sectionWindow in (userLayouts.currentLayout.layoutWindow.sectionWindows.filter { sectionWindow in
-                                        !relatedSections.contains(where: { $0.sectionWindow === sectionWindow })
-                                    }) {
-                                        sectionWindow.window.orderOut(nil)
-                                    }
-                                }
-                            }
-                        }
-                        
-                        hoverWorkItem?.cancel()
-                        hoverWorkItem = workItem
-                        DispatchQueue.main.asyncAfter(deadline: .now() + hoverDelay, execute: workItem)
-                    } else {
-                        isHovering = false
-                        hoverWorkItem?.cancel()
-                        NSCursor.pop()
-                        if !isSnapResizing {
-                            userLayouts.currentLayout.layoutWindow.hide()
+                    endHover(hidePreview: !hovering)
+                    guard hovering, let overlay = relatedSections.first?.sectionWindow.layoutWindow,
+                          userLayouts.currentLayout.materializedLayoutWindow === overlay else { return }
+                    let layout = userLayouts.currentLayout
+                    let revision = layout.geometryRevision
+                    let token = UUID()
+                    hoverToken = token
+                    let work = DispatchWorkItem {
+                        guard hoverToken == token, !isSnapResizing, !isEditing,
+                              userLayouts.currentLayout === layout,
+                              layout.geometryRevision == revision,
+                              layout.materializedLayoutWindow === overlay else { return }
+                        if mode == .vertical { NSCursor.resizeLeftRight.push() }
+                        else { NSCursor.resizeUpDown.push() }
+                        cursorPushed = true
+                        overlay.show(showSwitcher: false)
+                        previewShown = true
+                        for section in overlay.sectionWindows where !relatedSections.contains(where: { $0.sectionWindow === section }) {
+                            section.window.orderOut(nil)
                         }
                     }
+                    hoverWorkItem = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + hoverDelay, execute: work)
                 }
+                .onDisappear { endHover(hidePreview: false) }
         }
     }
 }
@@ -2079,6 +2262,8 @@ class GridLayoutWindow {
     var window: NSWindow
     var selectionState = GridSelectionState()
     var isShown = false
+    private var visibilityRevision = UUID()
+    private var shownScreenNumber: Int?
 
     init(name: String, gridConfig: GridConfig) {
         self.name = name
@@ -2115,15 +2300,15 @@ class GridLayoutWindow {
     }
 
     func show() {
+        guard let focusedScreen = getFocusedScreen(),
+              let screenNumber = getScreenNumber(screen: focusedScreen) else { hide(); return }
         let wasShown = isShown
+        visibilityRevision = UUID()
         isShown = true
-
-        if let focusedScreen = getFocusedScreen() {
-            window.setFrame(focusedScreen.visibleFrame, display: true, animate: false)
-
-            if appSettings.enableLayoutSwitcher {
-                layoutSwitcherPanel.show(on: focusedScreen)
-            }
+        shownScreenNumber = screenNumber
+        window.setFrame(focusedScreen.visibleFrame, display: true, animate: false)
+        if appSettings.enableLayoutSwitcher {
+            layoutSwitcherPanel.show(on: focusedScreen)
         }
 
         selectionState.reset()
@@ -2144,20 +2329,43 @@ class GridLayoutWindow {
     }
 
     func hide() {
+        let revision = UUID()
+        visibilityRevision = revision
         isShown = false
+        shownScreenNumber = nil
+        selectionState.reset()
         layoutSwitcherPanel.hide()
 
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.35
             self.window.animator().alphaValue = 0
-        }, completionHandler: {
+        }, completionHandler: { [weak self] in
+            guard let self, self.visibilityRevision == revision, !self.isShown else { return }
             self.window.orderOut(nil)
-            self.selectionState.reset()
         })
     }
 
+    func close() {
+        visibilityRevision = UUID()
+        isShown = false
+        shownScreenNumber = nil
+        selectionState.reset()
+        window.orderOut(nil)
+        window.contentView = nil
+        window.isReleasedWhenClosed = false
+        window.close()
+    }
+
+    private func selectionScreen() -> NSScreen? {
+        guard isShown, let number = shownScreenNumber,
+              let screen = resolveScreen(screenNumber: number),
+              let focused = getFocusedScreen(), getScreenNumber(screen: focused) == number,
+              SnapFitPolicy.matches(window.frame, screen.visibleFrame) else { return nil }
+        return screen
+    }
+
     func setAnchorAtMousePosition() {
-        guard let screen = getFocusedScreen() else { return }
+        guard let screen = selectionScreen() else { return }
         let mouseLocation = NSEvent.mouseLocation
 
         if let cell = gridConfig.cellAt(point: mouseLocation, on: screen) {
@@ -2169,7 +2377,7 @@ class GridLayoutWindow {
 
     func updateSelectionToMousePosition() {
         guard selectionState.isSelecting else { return }
-        guard let screen = getFocusedScreen() else { return }
+        guard let screen = selectionScreen() else { return }
         let mouseLocation = NSEvent.mouseLocation
 
         if let cell = gridConfig.cellAt(point: mouseLocation, on: screen) {
@@ -2179,7 +2387,7 @@ class GridLayoutWindow {
 
     func getSelectionRect() -> NSRect? {
         guard let bounds = selectionState.selectionBounds,
-              let screen = getFocusedScreen() else { return nil }
+              let screen = selectionScreen() else { return nil }
 
         return gridConfig.getSelectionRect(
             fromRow: bounds.minRow,
@@ -2192,7 +2400,7 @@ class GridLayoutWindow {
 
     func getSelectionAXRect() -> NSRect? {
         guard let bounds = selectionState.selectionBounds,
-              let screen = getFocusedScreen() else { return nil }
+              let screen = selectionScreen() else { return nil }
 
         return gridConfig.getSelectionAXRect(
             fromRow: bounds.minRow,

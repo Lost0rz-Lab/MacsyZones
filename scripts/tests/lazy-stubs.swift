@@ -40,6 +40,16 @@ final class LayoutWindow {
         showCalls += 1; isShown = true
     }
     func hide() { hideCalls += 1; isShown = false }
+    func hideImmediately() {
+        isShown = false
+        for section in sectionWindows {
+            section.isHovered = false
+            section.window.orderOut(nil)
+            section.editorWindow.orderOut(nil)
+        }
+        window.orderOut(nil)
+        for control in sectionResizers { control.orderOut(nil) }
+    }
     func startEditing() { startEditingCalls += 1 }
     func stopEditing() { stopEditingCalls += 1 }
 }
@@ -57,8 +67,13 @@ final class GridLayoutWindow {
     func show() { showCalls += 1; isShown = true }
     func hide() { hideCalls += 1; isShown = false }
 }
-final class FakeUserLayouts { var currentLayout: UserLayout! }
+final class FakeUserLayouts {
+    var currentLayout = UserLayout(name: "initial", sectionConfigs: [])
+}
 let userLayouts = FakeUserLayouts()
 var isFitting = false
 var isEditing = false
 func setIsFitting(_ value: Bool) { isFitting = value }
+
+// Test-only no-op: UI cancellation belongs to the AppKit resizer.
+func cancelLinkedResize(for overlay: LayoutWindow? = nil) {}
