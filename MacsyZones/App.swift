@@ -565,6 +565,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
         let pid = app.processIdentifier
         Task { @MainActor in
             WindowObserverManager.shared.removeApp(pid: pid)
+            forgetAssignedWindows(pid: pid)
         }
     }
 

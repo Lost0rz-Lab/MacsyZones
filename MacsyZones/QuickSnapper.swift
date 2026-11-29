@@ -40,7 +40,7 @@ func isQuickSnapShortcut(_ event: NSEvent, requiredModifiers: [Substring], requi
 func quickSnap(sectionNumber: Int, element: AXUIElement, windowId: UInt32) {
     let section = userLayouts.currentLayout.layoutWindow.sectionWindows.first(where: { $0.sectionConfig.number! == sectionNumber })
     
-    if let section, let sectionWindow = section.window {
+    if let section, section.window != nil {
         guard let (screenNumber, workspaceNumber) = SpaceLayoutPreferences.getCurrentScreenAndSpace() else { return }
         
         guard let screen = resolveScreen(screenNumber: screenNumber) else { return }

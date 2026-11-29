@@ -104,3 +104,26 @@ final class DispatchQueue {
         }
     }
 }
+
+enum LayoutType { case zone, grid }
+final class FakeLayout {
+    var layoutType: LayoutType = .zone
+    var sectionConfigs: [Int: Int] = [1: 1, 2: 2]
+    var geometryRevision = UUID()
+}
+final class FakeLayouts { var layouts: [String: FakeLayout] = ["Test": FakeLayout()] }
+let userLayouts = FakeLayouts()
+final class NSScreen {
+    static var screens = [NSScreen()]
+    var frame = CGRect(x: 0, y: 0, width: 1600, height: 1000)
+    var visibleFrame = CGRect(x: 0, y: 0, width: 1600, height: 975)
+}
+func resolveScreen(screenNumber: Int) -> NSScreen? { screenNumber == 1 ? NSScreen.screens.first : nil }
+final class OriginalWindowProperties {
+    static var windowSizeMap: [UInt32: CGSize] = [:]
+    static var windowPositionMap: [UInt32: CGPoint] = [:]
+    static func getWindowSize(for windowID: UInt32) -> CGSize? { windowSizeMap[windowID] }
+    static func getWindowPosition(for windowID: UInt32) -> CGPoint? { windowPositionMap[windowID] }
+}
+struct FakeDonation { func count() {} }
+let donationReminder = FakeDonation()

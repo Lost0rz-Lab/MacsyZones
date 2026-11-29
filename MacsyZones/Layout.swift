@@ -1910,7 +1910,7 @@ class SnapResizer: NSWindow {
         resizeTask?.cancel()
         
         resizeTask = DispatchWorkItem {
-
+            guard isSnapResizing else { return }
             for relatedSection in self.relatedSections {
                 for (windowId, sectionNumber) in PlacedWindows.windows {
                     guard let element = PlacedWindows.elements[windowId] else { continue }
@@ -1927,6 +1927,7 @@ class SnapResizer: NSWindow {
                     guard let screen = resolveScreen(screenNumber: screenNumber) else { continue }
                     let config = sectionWindow.sectionConfig.getUpdated(for: sectionWindow.window, on: focusedScreen)
                     guard let target = SnapFitPolicy.usableTarget(config.getAXRect(on: screen), within: visibleAXRect(on: screen)) else { continue }
+                    guard PlacedWindows.ownerPIDs[windowId] != nil else { continue }
                     PlacedWindows.fitResults[windowId] = .pending
                     resizeAndMoveWindow(element: element, newPosition: target.origin, newSize: target.size, retries: 1)
                 }

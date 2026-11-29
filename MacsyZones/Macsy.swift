@@ -37,7 +37,6 @@ private var dragCandidate: (identity: SnapWindowIdentity, origin: CGPoint, mouse
 private var dragMouseMoved = false
 
 var windowMovingOnScreen: NSScreen? = nil
-var placedWindowMoveStartPosition: CGPoint?
 
 func setIsFitting(_ fitting: Bool) {
     isFitting = fitting
@@ -255,6 +254,7 @@ func onObserverNotification(observer: AXObserver, element: AXUIElement, notifica
         else { return }
         Task { @MainActor in
             WindowObserverManager.shared.forgetWindow(pid: pid, windowID: windowID)
+            forgetAssignedWindow(pid: pid, windowId: windowID)
         }
 
     default:
@@ -365,11 +365,16 @@ func getHoveredSectionWindow() -> SectionWindow? {
 }
 
 func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFString, title: String, position: CGPoint) {
-    guard macsyReady.isReady else { return }
+    guard macsyReady.isReady, !isEditing, !isSnapResizing, !isQuickSnapping else { return }
     let leftDown = NSEvent.pressedMouseButtons & 1 != 0
     if leftDown, dragMouseMoved, let candidate = dragCandidate,
        candidate.identity.matches(element), draggedWindowElement == nil,
        let mouse = mouseAXPosition() {
+        var role: CFTypeRef?
+        var subrole: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .success,
+              (role as? String) == kAXWindowRole, (subrole as? String) == kAXStandardWindowSubrole else { return }
         let dx = mouse.x - candidate.mouse.x, dy = mouse.y - candidate.mouse.y
         let wx = position.x - candidate.origin.x, wy = position.y - candidate.origin.y
         // A movement notification alone is not proof of a drag: AX writes also emit it.
@@ -380,6 +385,7 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
             VerifiedSnap.cancel(candidate.identity)
             if PlacedWindows.fitResults[candidate.identity.windowId] == .pending {
                 PlacedWindows.fitResults[candidate.identity.windowId] = .failed
+                PlacedWindows.verifiedFrames[candidate.identity.windowId] = CGRect(origin: candidate.origin, size: VerifiedSnap.frame(element)?.size ?? .zero)
             }
         }
     }
@@ -500,23 +506,22 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
     }
     
     let isPlaced = PlacedWindows.isPlaced(windowId: windowId)
+    if isPlaced, let owner = PlacedWindows.ownerPIDs[windowId],
+       SnapWindowIdentity(element)?.pid != owner { return }
     let originalSize = OriginalWindowProperties.getWindowSize(for: windowId)
     
     if isPlaced &&
         (!appSettings.onlyFallbackToPreviousSizeWithUserEvent || (NSEvent.pressedMouseButtons & 0x1) != 0)
     {
-        if placedWindowMoveStartPosition == nil {
-            placedWindowMoveStartPosition = draggedWindowInitialPosition ?? PlacedWindows.verifiedFrames[windowId]?.origin ?? position
-        }
-        
-        if let startPosition = placedWindowMoveStartPosition {
-            let distanceMoved = sqrt(pow(position.x - startPosition.x, 2) +
-                                     pow(position.y - startPosition.y, 2))
-            
+        let startPosition = (leftDown ? draggedWindowInitialPosition : nil)
+            ?? PlacedWindows.verifiedFrames[windowId]?.origin
+        if let startPosition {
+            let distanceMoved = hypot(position.x - startPosition.x, position.y - startPosition.y)
             if distanceMoved > 10 {
-                placedWindowMoveStartPosition = nil
                 if let identity = SnapWindowIdentity(element) { VerifiedSnap.cancel(identity) }
                 PlacedWindows.unplace(windowId: windowId)
+                OriginalWindowProperties.windowSizeMap.removeValue(forKey: windowId)
+                OriginalWindowProperties.windowPositionMap.removeValue(forKey: windowId)
                 
                 if appSettings.fallbackToPreviousSize {
                     if let originalSize,
@@ -544,9 +549,7 @@ func onWindowMoved(observer: AXObserver, element: AXUIElement, notification: CFS
         }
     }
     
-    placedWindowMoveStartPosition = nil
-    
-    if isPlaced {
+    if PlacedWindows.isPlaced(windowId: windowId) {
         return
     }
     
@@ -930,20 +933,26 @@ func snapAssignedWindow(element: AXUIElement, windowId: UInt32,
     } else {
         guard layout.layoutType == .grid else { return }
     }
+    if let previousOwner = PlacedWindows.ownerPIDs[windowId], previousOwner != identity.pid {
+        forgetAssignedWindow(pid: previousOwner, windowId: windowId)
+    }
     if !PlacedWindows.isPlaced(windowId: windowId) {
         guard let original = VerifiedSnap.frame(element) else { return }
         OriginalWindowProperties.windowSizeMap[windowId] = original.size
         OriginalWindowProperties.windowPositionMap[windowId] = original.origin
     }
     let revision = layout.geometryRevision
+    let visible = visibleAXRect(on: screen)
     let assignmentIsCurrent = {
-        userLayouts.layouts[layoutName] === layout && layout.geometryRevision == revision
+        guard let currentScreen = resolveScreen(screenNumber: screenNumber) else { return false }
+        return userLayouts.layouts[layoutName] === layout && layout.geometryRevision == revision
+            && SnapFitPolicy.matches(visibleAXRect(on: currentScreen), visible)
     }
     PlacedWindows.place(windowId: windowId, screenNumber: screenNumber, workspaceNumber: workspaceNumber,
-                        layoutName: layoutName, sectionNumber: sectionNumber, element: element, fit: .pending)
+                        layoutName: layoutName, sectionNumber: sectionNumber, element: element, ownerPID: identity.pid, fit: .pending)
     resizeAndMoveWindow(element: element, newPosition: goal.origin, newSize: goal.size,
                         retries: 4, isCurrent: assignmentIsCurrent) { result, resolved in
-        guard PlacedWindows.isPlaced(windowId: windowId) else { return }
+        guard PlacedWindows.ownerPIDs[windowId] == identity.pid else { return }
         guard identity.matches(resolved), assignmentIsCurrent() else {
             PlacedWindows.fitResults[windowId] = .failed
             return
@@ -964,12 +973,12 @@ func visibleAXRect(on screen: NSScreen) -> CGRect {
 
 func restoreAssignedWindow(element: AXUIElement, windowId: UInt32) {
     guard let identity = SnapWindowIdentity(element), identity.windowId == windowId,
-          PlacedWindows.isPlaced(windowId: windowId),
+          PlacedWindows.ownerPIDs[windowId] == identity.pid,
           let size = OriginalWindowProperties.getWindowSize(for: windowId),
           let position = OriginalWindowProperties.getWindowPosition(for: windowId) else { return }
     PlacedWindows.fitResults[windowId] = .pending
     resizeAndMoveWindow(element: element, newPosition: position, newSize: size, retries: 4) { result, resolved in
-        guard PlacedWindows.isPlaced(windowId: windowId) else { return }
+        guard PlacedWindows.ownerPIDs[windowId] == identity.pid else { return }
         if result == .exact, identity.matches(resolved) {
             PlacedWindows.unplace(windowId: windowId)
             OriginalWindowProperties.windowSizeMap.removeValue(forKey: windowId)
@@ -978,6 +987,19 @@ func restoreAssignedWindow(element: AXUIElement, windowId: UInt32) {
             PlacedWindows.fitResults[windowId] = .failed
         }
     }
+}
+
+func forgetAssignedWindow(pid: pid_t, windowId: UInt32) {
+    VerifiedSnap.cancel(SnapWindowIdentity(pid: pid, windowId: windowId))
+    guard PlacedWindows.ownerPIDs[windowId] == pid else { return }
+    PlacedWindows.unplace(windowId: windowId)
+    OriginalWindowProperties.windowSizeMap.removeValue(forKey: windowId)
+    OriginalWindowProperties.windowPositionMap.removeValue(forKey: windowId)
+}
+
+func forgetAssignedWindows(pid: pid_t) {
+    let ids = PlacedWindows.ownerPIDs.filter { $0.value == pid }.map { $0.key }
+    for id in ids { forgetAssignedWindow(pid: pid, windowId: id) }
 }
 
 func retrieveFreshWindowElement(for windowId: UInt32) -> AXUIElement? {
@@ -1116,7 +1138,6 @@ func onMouseUp(event: NSEvent) {
     movingWindowInfo = nil
     windowMovingOnScreen = nil
     isMovingAWindow = false
-    placedWindowMoveStartPosition = nil
     previousPosition = nil
     previousVelocity = nil
     previousTime = nil

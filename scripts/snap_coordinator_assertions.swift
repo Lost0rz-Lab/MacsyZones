@@ -76,7 +76,7 @@ let pressed = window(8)
 start(pressed)
 NSEvent.pressedMouseButtons = 1
 DispatchQueue.main.drain()
-precondition(results == [.cancelled] && pressed.positionWrites == 1)
+precondition(results == [.exact] && pressed.positionWrites == 1)
 
 reset()
 let old = window(9)
@@ -118,4 +118,20 @@ VerifiedSnap.immediate(element: live, target: original)
 DispatchQueue.main.drain()
 precondition(results.isEmpty && live.rect == original && live.positionWrites == 2)
 
-print("PASS: 13 production coordinator scenarios")
+reset()
+let revisionChanged = window(16)
+var revisionCurrent = true
+VerifiedSnap.start(element: revisionChanged, target: goal, attempts: 4, isCurrent: { revisionCurrent }) { result, _ in results.append(result) }
+revisionCurrent = false
+DispatchQueue.main.drain()
+precondition(results == [.cancelled] && revisionChanged.positionWrites == 1)
+
+reset()
+let dragged = window(17)
+let unaffected = window(18)
+start(dragged)
+start(unaffected)
+VerifiedSnap.cancel(SnapWindowIdentity(dragged)!)
+DispatchQueue.main.drain()
+precondition(results == [.exact] && unaffected.rect == goal && dragged.positionWrites == 1)
+print("PASS: 15 production coordinator scenarios")
