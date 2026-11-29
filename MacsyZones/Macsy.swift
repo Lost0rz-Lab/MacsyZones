@@ -946,6 +946,18 @@ func visibleAXRect(on screen: NSScreen) -> CGRect {
     return CGRect(x: visible.minX, y: primaryTop - visible.maxY, width: visible.width, height: visible.height)
 }
 
+// Resolve only the recorded owner; never move a stale AX element belonging to another window.
+func assignedWindowElement(windowId: UInt32) -> AXUIElement? {
+    guard let pid = PlacedWindows.ownerPIDs[windowId] else { return nil }
+    let identity = SnapWindowIdentity(pid: pid, windowId: windowId)
+    if let element = PlacedWindows.elements[windowId], identity.matches(element) {
+        return element
+    }
+    guard let fresh = identity.refresh() else { return nil }
+    PlacedWindows.elements[windowId] = fresh
+    return fresh
+}
+
 func restoreAssignedWindow(element: AXUIElement, windowId: UInt32) {
     guard let identity = SnapWindowIdentity(element), identity.windowId == windowId,
           PlacedWindows.ownerPIDs[windowId] == identity.pid,
@@ -1288,7 +1300,9 @@ func cycleWindowsInZone(forward: Bool) {
     }
     
     // Check if the focused window is placed in a zone
-    guard PlacedWindows.isVerifiedMember(windowId: focusedWindowId) else {
+    guard PlacedWindows.isVerifiedMember(windowId: focusedWindowId),
+          let focusedIdentity = SnapWindowIdentity(focusedElement),
+          PlacedWindows.ownerPIDs[focusedWindowId] == focusedIdentity.pid else {
         debugLog("Focused window is not placed in any zone")
         return
     }
@@ -1324,7 +1338,7 @@ func cycleWindowsInZone(forward: Bool) {
 }
 
 func getWindowsInSameZone(as windowId: UInt32) -> [(windowId: UInt32, element: AXUIElement)] {
-    guard let sectionNumber = PlacedWindows.windows[windowId],
+    guard let sectionNumber = PlacedWindows.windows[windowId], sectionNumber >= 0,
           let layoutName = PlacedWindows.layouts[windowId],
           let screenNumber = PlacedWindows.screens[windowId],
           let workspaceNumber = PlacedWindows.workspaces[windowId] else {
@@ -1339,7 +1353,7 @@ func getWindowsInSameZone(as windowId: UInt32) -> [(windowId: UInt32, element: A
            PlacedWindows.layouts[otherWindowId] == layoutName,
            PlacedWindows.screens[otherWindowId] == screenNumber,
            PlacedWindows.workspaces[otherWindowId] == workspaceNumber,
-           let element = PlacedWindows.elements[otherWindowId] {
+           let element = assignedWindowElement(windowId: otherWindowId) {
             
             windowsInZone.append((windowId: otherWindowId, element: element))
         }

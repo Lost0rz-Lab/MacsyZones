@@ -105,22 +105,22 @@ enum PositioningPreset: Hashable {
     
     var tooltip: String {
         switch self {
-        case .leftHalf: return "Left Half"
-        case .rightHalf: return "Right Half"
-        case .topHalf: return "Top Half"
-        case .bottomHalf: return "Bottom Half"
-        case .topLeft: return "Top Left Quarter"
-        case .topRight: return "Top Right Quarter"
-        case .bottomLeft: return "Bottom Left Quarter"
-        case .bottomRight: return "Bottom Right Quarter"
-        case .leftThird: return "Left Third"
-        case .centerThirdVertical: return "Center Third (Vertical)"
-        case .rightThird: return "Right Third"
-        case .topThird: return "Top Third"
-        case .centerThirdHorizontal: return "Center Third (Horizontal)"
-        case .bottomThird: return "Bottom Third"
-        case .center: return "Center"
-        case .fullScreen: return "Full Screen"
+        case .leftHalf: return NSLocalizedString("Left Half", comment: "Positioning preset")
+        case .rightHalf: return NSLocalizedString("Right Half", comment: "Positioning preset")
+        case .topHalf: return NSLocalizedString("Top Half", comment: "Positioning preset")
+        case .bottomHalf: return NSLocalizedString("Bottom Half", comment: "Positioning preset")
+        case .topLeft: return NSLocalizedString("Top Left Quarter", comment: "Positioning preset")
+        case .topRight: return NSLocalizedString("Top Right Quarter", comment: "Positioning preset")
+        case .bottomLeft: return NSLocalizedString("Bottom Left Quarter", comment: "Positioning preset")
+        case .bottomRight: return NSLocalizedString("Bottom Right Quarter", comment: "Positioning preset")
+        case .leftThird: return NSLocalizedString("Left Third", comment: "Positioning preset")
+        case .centerThirdVertical: return NSLocalizedString("Center Third (Vertical)", comment: "Positioning preset")
+        case .rightThird: return NSLocalizedString("Right Third", comment: "Positioning preset")
+        case .topThird: return NSLocalizedString("Top Third", comment: "Positioning preset")
+        case .centerThirdHorizontal: return NSLocalizedString("Center Third (Horizontal)", comment: "Positioning preset")
+        case .bottomThird: return NSLocalizedString("Bottom Third", comment: "Positioning preset")
+        case .center: return NSLocalizedString("Center", comment: "Positioning preset")
+        case .fullScreen: return NSLocalizedString("Full Screen", comment: "Positioning preset")
         }
     }
     
@@ -795,7 +795,6 @@ struct EditorBarView: View {
     var onSave: () -> Void
     var onCancel: () -> Void
     
-    @State var showNotProDialog = false
     
     var isSmartGapEnabled: Bool {
         _ = layoutWindow.zoneLayoutVersion
@@ -854,13 +853,7 @@ struct EditorBarView: View {
         .padding(.horizontal, 15)
         .fixedSize(horizontal: false, vertical: true)
         .background(BlurredWindowBackground(material: .hudWindow, blendingMode: .behindWindow).cornerRadius(26).padding(.horizontal, 7))
-        .alert(isPresented: $showNotProDialog) {
-            Alert(
-                title: Text("Omg! 😊"),
-                message: Text("You must buy MacsyZones Pro to unlock this feature."),
-                dismissButton: .default(Text("OK"))
-            )
-        }
+
     }
 }
 
@@ -1861,7 +1854,7 @@ class SnapResizer: NSWindow {
             for (windowId, sectionNumber) in placed where sectionNumber == number {
                 guard PlacedWindows.canLinkedResize(windowId: windowId),
                       PlacedWindows.layouts[windowId] == layoutName,
-                      let element = PlacedWindows.elements[windowId],
+                      let element = assignedWindowElement(windowId: windowId),
                       let screenNumber = PlacedWindows.screens[windowId],
                       let workspaceNumber = PlacedWindows.workspaces[windowId],
                       let screen = resolveScreen(screenNumber: screenNumber) else { continue }
@@ -1928,7 +1921,7 @@ class SnapResizer: NSWindow {
             for relatedSection in self.relatedSections {
                 for (windowId, sectionNumber) in PlacedWindows.windows {
                     guard PlacedWindows.canLinkedResize(windowId: windowId),
-                          let element = PlacedWindows.elements[windowId] else { continue }
+                          let element = assignedWindowElement(windowId: windowId) else { continue }
                     
                     let sectionWindow = relatedSection.sectionWindow
                     

@@ -68,8 +68,6 @@ class PlacedWindows {
         ownerPIDs[windowId] = ownerPID
         fitResults[windowId] = fit
         verifiedFrames.removeValue(forKey: windowId)
-        
-        donationReminder.count()
     }
     
     static func unplace(windowId: UInt32) {
@@ -81,8 +79,6 @@ class PlacedWindows {
         ownerPIDs.removeValue(forKey: windowId)
         fitResults.removeValue(forKey: windowId)
         verifiedFrames.removeValue(forKey: windowId)
-        
-        donationReminder.count()
     }
     
     // Recovery ownership outlives membership if the layout/zone is deleted.

@@ -609,7 +609,7 @@ class UserLayouts: UserData, ObservableObject {
     func renameCurrentLayout(to newName: String) {
         stopEditing()
 
-        if newName == currentLayoutName { return }
+        guard newName != currentLayoutName, layouts[newName] == nil else { return }
 
         if let layout = layouts[currentLayoutName] {
             layout.hideAllWindows()

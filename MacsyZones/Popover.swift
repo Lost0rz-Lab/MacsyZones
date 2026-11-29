@@ -35,7 +35,7 @@ struct ShortcutInputView: View {
                 toggleListening()
             }) {
                 VStack {
-                    Text(isListening ? "Listening for shortcut..." : shortcut.isEmpty ? "Click to set shortcut" : presentingShortcut(shortcut))
+                    Text(isListening ? NSLocalizedString("Listening for shortcut...", comment: "") : shortcut.isEmpty ? NSLocalizedString("Click to set shortcut", comment: "") : presentingShortcut(shortcut))
                         .padding()
                         .frame(maxWidth: .infinity)
                         .cornerRadius(7)
@@ -174,7 +174,6 @@ struct ShortcutInputView: View {
 }
 
 struct Main: View {
-    @State var proLock: ProLock
     
     @Binding var page: String
     
@@ -182,7 +181,6 @@ struct Main: View {
     
     @ObservedObject var layouts = userLayouts
     
-    @State var showNotProDialog = false
     @State var showAboutDialog = false
     @State var showResetToDefaultsDialog = false
     
@@ -219,12 +217,11 @@ struct Main: View {
         let level = Int((relative / CGFloat(maxSensitivty - minSensitivity)) * CGFloat(levels.count))
         let index = max(0, min(level, levels.count - 1))
         
-        return levels[index]
+        return NSLocalizedString(levels[index], comment: "Shake sensitivity")
     }
     
     @State private var startAtLogin = false
     
-    @ObservedObject var updater = appUpdater
     
     func updateStartAtLoginState() {
         if #available(macOS 13.0, *) {
@@ -264,11 +261,7 @@ struct Main: View {
     var body: some View {
         VStack(alignment: .center, spacing: 8) {
             HStack(alignment: .center, spacing: 5) {
-                if proLock.isPro {
-                    Text("MacsyZones Pro").font(.headline)
-                } else {
-                    Text("MacsyZones").font(.headline)
-                }
+                Text("MacsyZones").font(.headline)
                 Button(action: {
                     resetDialogs()
                     showDialog = true
@@ -676,49 +669,17 @@ struct Main: View {
                 .fixedSize()
             }
             
-            #if !APPSTORE
-            if !proLock.isPro {
-                Divider().padding(.vertical, 2)
-                Button(action: { page = "unlock" }) {
-                    HStack {
-                        Image(systemName: "heart.fill").foregroundColor(.red)
-                        Text("Unlock Pro Version").fontWeight(.bold)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(10)
-                .background(Color.pink.opacity(0.2))
-                .cornerRadius(7)
-                .alert(isPresented: $showNotProDialog) {
-                    Alert(
-                        title: Text("Omg! 😊"),
-                        message: Text("You must buy MacsyZones Pro to unlock this feature."),
-                        dismissButton: .default(Text("OK"))
-                    )
-                }
-            }
-            #endif
-            
             HStack {
-                Button(action: { updater.checkForUpdates() }) {
+                Button(action: {
+                    if let url = URL(string: "https://github.com/Lost0rz-Lab/MacsyZones/releases") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }) {
                     HStack {
-                        if updater.isChecking {
-                            Image(systemName: "arrow.clockwise.circle")
-                            Text("Checking...")
-                        } else if updater.isDownloading {
-                            ProgressView().font(.system(size: 12))
-                            Text("Downloading...")
-                        } else if let isUpdatable = updater.isUpdatable, let latestVersion = updater.latestVersion, isUpdatable {
-                            Image(systemName: "arrow.down.circle.fill")
-                            Text("Update to \(latestVersion)")
-                        } else {
-                            Image(systemName: "arrow.clockwise.circle")
-                            Text("Check for Updates")
-                        }
+                        Image(systemName: "arrow.clockwise.circle")
+                        Text("Releases")
                     }
                 }
-                .disabled(updater.isChecking || updater.isDownloading)
-                
                 Button(action: {
                     showResetToDefaultsDialog = true
                     showDialog = true
@@ -763,150 +724,64 @@ struct Main: View {
             } else if showLayoutHelpDialog {
                 return Alert(
                    title: Text("Layouts"),
-                   message: Text("""
-                   You can add, remove, rename layouts and select a layout for your current (screen, workspace) pair.
-               
-                   MacsyZones will remember the layout you selected for each (screen, workspace) pair.
-               
-                   Important: Please do NOT place your zones on multiple screens while you are editing a layout. It is an undefined behavior for MacsyZones so far.
-               
-                   Instead, you can create many layouts for each screen (or workspace) and switch between them easily; MacsyZones will remember the layout you selected for each (screen, workspace) pair.
-               
-                   Enjoy! 🥳
-               """),
+                   message: Text("help.layouts"),
                    dismissButton: .default(Text("OK"))
                 )
             } else if showModifierKeyHelpDialog {
                 return Alert(
                    title: Text("Modifier Key"),
-                   message: Text("""
-                       Modifier key is mainly for performing snap resize but you can also use it to snap your windows to your zones.
-                   
-                       Modifier key has a delay that you can adjust; when you press and hold the modifier key, MacsyZones will start to show you the zones with snap resizers between them.
-                   
-                       You can hold the modifier key and perform snap resizing with your mouse or trackpad.
-                       
-                       Enjoy! 🥳
-                   """),
+                   message: Text("help.modifier"),
                    dismissButton: .default(Text("OK"))
                 )
             } else if showSnapKeyHelpDialog {
                 return Alert(
                    title: Text("Snap Key"),
-                   message: Text("""
-                       Snap key is for snapping your windows to your zones.
-                   
-                       You can hold the snap key and drag your windows to the zones.
-                   
-                       Snap key works only while you are moving a window.
-                   
-                       Enjoy! 🥳
-                   """),
+                   message: Text("help.snap"),
                    dismissButton: .default(Text("OK"))
                 )
            } else if showQuickSnapperHelpDialog {
                return Alert(
                    title: Text("Quick Snap Shortcut"),
-                   message: Text("""
-                       Quick Snap shortcut is for activating the Quick Snapper. 
-                       
-                       Quick Snapper is a feature that allows you to snap your windows to your zones with your keyboard easily and very quickly.
-                   
-                       It is also useful as a window switcher. (Like Windows' Alt+Tab window switcher.)
-                       
-                       Enjoy! 🥳
-                   """),
+                   message: Text("help.quick"),
                    dismissButton: .default(Text("OK"))
                 )
            } else if showSnapResizeHelpDialog {
                return Alert(
                   title: Text("Snap Resize"),
-                  message: Text("""
-                      Snap resizing is a feature that allows you to resize your windows to your zones.
-                      
-                      You can enable or disable snap resizing and adjust the snap threshold.
-                  
-                      Modifier key has a delay that you can adjust; when you press and hold the modifier key, MacsyZones will start to show you the zones with snap resizers between them.
-                  
-                      You can hold the modifier key and perform snap resizing with your mouse or trackpad.
-                      
-                      Enjoy! 🥳
-                  """),
+                  message: Text("help.resize"),
                   dismissButton: .default(Text("OK"))
                )
            } else if showWindowCyclingHelpDialog {
                return Alert(
                   title: Text("Window Cycling"),
-                  message: Text("""
-                      Window cycling allows you to quickly switch between multiple windows within the same zone.
-                      
-                      When you have multiple windows placed in the same zone, you can use the configured shortcuts to cycle through them.
-                      
-                      • Cycle Forward: Brings the next window in the zone to the front
-                      • Cycle Backward: Brings the previous window in the zone to the front
-                      
-                      The cycling will only affect windows that are currently placed in zones, and will cycle through windows in the same zone as the currently focused window.
-                      
-                      Enjoy! 🥳
-                  """),
+                  message: Text("help.cycling"),
                   dismissButton: .default(Text("OK"))
                )
             } else if showSnapHighlightStrategyHelpDialog {
                 return Alert(
                     title: Text("Zone Highlighting Strategy"),
-                    message: Text("""
-                        While you are moving a window and holding Snap Key, you'll be seeing your zones; this option lets you choose how zones will be highlighted.
-
-                        We have two options; Center Proximity and Flat:
-
-                        • Center Proximity: The zone that has the closest center circle to mouse pointer will be highlighted.
-                        • Flat: The zone visibly most front and under mouse pointer will be highlighted.
-
-                        Note: The other option "Prioritize zone center" has higher priority.
-
-                        Enjoy! 🥳
-                    """),
+                    message: Text("help.highlight"),
                     dismissButton: .default(Text("OK"))
                 )
             } else if showPerDesktopLayoutsHelpDialog {
                 return Alert(
                     title: Text("Per-desktop layouts"),
-                    message: Text("""
-                        If you enable this option, MacsyZones will remember your preffered/selected layout for each macOS workspace (virtual desktop) / screen pair.
-                    
-                        Enjoy! 🥳
-                    """),
+                    message: Text("help.desktop"),
                     dismissButton: .default(Text("OK"))
                 )
             } else if showLayoutSwitcherHelpDialog {
                 return Alert(
                     title: Text("Layout Switcher & Snap w/ Ease"),
-                    message: Text("""
-                        Layout Switcher is a feature that allows you to switch and start snapping on a layout while you move a window.
-                        
-                        Without Snap Key or Right-click to Snap, you can hold your mouse pointer on a layout and leave your window on a zone to snap with ease.
-                    
-                        Enjoy! 🥳
-                    """),
+                    message: Text("help.switcher"),
                     dismissButton: .default(Text("OK"))
                 )
             } else {
-                let licenseInfo = proLock.isPro ? "\nLicensed for: \(proLock.owner ?? "Unknown User")" : "(Free version)"
                 
                 return Alert(
                     title: Text("About MacsyZones"),
-                    message: Text("""
-                        Copyright ©️ 2024, Oğuzhan Eroğlu (https://meowingcat.io).
-                        
-                        MacsyZones helps you organize your windows efficiently.
-                        
-                        Version: \(appVersion) (Build: \(appBuild))
-                    
-                        \(!proLock.isPro ? "Please buy MacsyZones to support me. 🥳": "Thank you for your support. 🥳")
-                        \(licenseInfo)
-                    """),
-                    primaryButton: .default(Text("Visit Website")) {
-                        if let url = URL(string: "https://macsyzones.com") {
+                    message: Text(String(format: NSLocalizedString("about.message", comment: "About dialog"), appVersion, appBuild)),
+                    primaryButton: .default(Text("Source Code")) {
+                        if let url = URL(string: "https://github.com/Lost0rz-Lab/MacsyZones") {
                             NSWorkspace.shared.open(url)
                         }
                     },
@@ -1097,82 +972,6 @@ struct DuplicateView: View {
     }
 }
 
-struct UnlockProView: View {
-    @State var proLock: ProLock
-    
-    @Binding var page: String
-    @State private var licenseKey: String = ""
-    @State private var errorMessage: String? = nil
-    
-    var body: some View {
-        VStack {
-            Text("Unlock Pro Version").font(.headline).padding(.bottom, 10)
-            
-            Text("Enter your License Key").font(.subheadline)
-            
-            VStack {
-                TextField("Enter License Key", text: $licenseKey)
-                    .textFieldStyle(RoundedBorderTextFieldStyle())
-                    .padding(.bottom, 10)
-                    .onChange(of: licenseKey) {
-                        errorMessage = nil
-                    }
-                
-                if let errorMessage = errorMessage {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundColor(.red)
-                        .padding(.bottom, 10)
-                }
-                
-                HStack(alignment: .center) {
-                    Button(action: {
-                        page = "main"
-                    }) {
-                        Image(systemName: "xmark").foregroundColor(.red)
-                        Text("Cancel")
-                    }
-                    
-                    Button(action: {
-                        if validateLicenseKey(licenseKey) {
-                            unlockProVersion(with: licenseKey)
-                            page = "main"
-                        } else {
-                            errorMessage = "Invalid License Key. Please try again."
-                        }
-                    }) {
-                        Image(systemName: "checkmark").foregroundColor(.green)
-                        Text("Unlock")
-                    }
-                }
-                .padding(.bottom, 10)
-                
-                Button(action: {
-                    openPurchaseLink()
-                }) {
-                    Image(systemName: "cart").foregroundColor(.blue)
-                    Text("Buy Pro License Key")
-                }
-            }
-        }
-        .frame(minWidth: 300)
-    }
-    
-    func validateLicenseKey(_ key: String) -> Bool {
-        return proLock.setLicenseKey(key)
-    }
-    
-    func unlockProVersion(with key: String) {
-        debugLog("Pro version unlocked 🥳")
-    }
-    
-    func openPurchaseLink() {
-        if let url = URL(string: "https://macsyzones.com/") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-}
-
 struct GridPreview: View {
     let rows: Int
     let columns: Int
@@ -1265,7 +1064,6 @@ struct GridEditorView: View {
 
 struct TrayPopupView: View {
     @ObservedObject var ready = macsyReady
-    @ObservedObject var proLock = macsyProLock
     
     @State private var page = "main"
     @ObservedObject var layouts = userLayouts
@@ -1302,10 +1100,8 @@ struct TrayPopupView: View {
                     DuplicateView(page: $page, layoutName: generateUniqueDuplicateName())
                 case "editGrid":
                     GridEditorView(page: $page)
-                case "unlock":
-                    UnlockProView(proLock: proLock, page: $page)
                 default:
-                    Main(proLock: proLock, page: $page)
+                    Main(page: $page)
                 }
             }
             .padding()

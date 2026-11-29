@@ -21,8 +21,6 @@ class MacsyReady: ObservableObject {
 }
 
 let macsyReady = MacsyReady()
-let macsyProLock = ProLock()
-let donationReminder = DonationReminder()
 let appUpdater = AppUpdater()
 
 @available(macOS 12.0, *)
@@ -393,7 +391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
         }
         .start()
         
-        checkUpdateState()
+        // Customized builds are updated manually from this fork's Releases page.
     }
     
     
@@ -418,9 +416,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
             alert.window.level = .screenSaver
             alert.window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
             alert.alertStyle = .critical
-            alert.messageText = "MacsyZones is already running"
-            alert.informativeText = "Another instance of MacsyZones is already running. This instance will exit."
-            alert.addButton(withTitle: "OK")
+            alert.messageText = NSLocalizedString("MacsyZones is already running", comment: "Alert")
+            alert.informativeText = NSLocalizedString("Another instance of MacsyZones is already running. This instance will exit.", comment: "Alert")
+            alert.addButton(withTitle: NSLocalizedString("OK", comment: "Alert button"))
             
             alert.window.center()
             
