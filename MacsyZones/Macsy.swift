@@ -127,32 +127,36 @@ func onMouseDown(event: NSEvent) {
     draggedWindowInitialPosition = nil
     dragMouseMoved = false
     dragCandidate = windowCandidateUnderMouse()
-    if let preferredLayoutName = spaceLayoutPreferences.getCurrent() {
+    if !isEditing, !isQuickSnapping, !isSnapResizing, appSettings.selectPerDesktopLayout,
+       let preferredLayoutName = spaceLayoutPreferences.getCurrent() {
         userLayouts.currentLayoutName = preferredLayoutName
     }
 }
 
+private weak var editingLayoutWindow: LayoutWindow?
+
 func startEditing() {
-    setIsFitting(false)
+    let layout = userLayouts.currentLayout
+    guard layout.layoutType == .zone else { stopEditing(); return }
+    let overlay = layout.layoutWindow
+    if editingLayoutWindow === overlay && isEditing { return }
+    stopEditing()
+    editingLayoutWindow = overlay
     isEditing = true
-    userLayouts.currentLayout.layoutWindow.startEditing()
+    overlay.startEditing()
 }
 
 func stopEditing() {
     setIsFitting(false)
+    let owner = editingLayoutWindow
+    editingLayoutWindow = nil
     isEditing = false
-    userLayouts.currentLayout.materializedLayoutWindow?.stopEditing()
+    owner?.stopEditing()
 }
 
 @discardableResult
 func toggleEditing() -> Bool {
-    setIsFitting(false)
-    isEditing = !isEditing
-    if isEditing {
-        userLayouts.currentLayout.layoutWindow.startEditing()
-    } else {
-        userLayouts.currentLayout.materializedLayoutWindow?.stopEditing()
-    }
+    if isEditing { stopEditing() } else { startEditing() }
     return isEditing
 }
 

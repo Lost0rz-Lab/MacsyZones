@@ -299,7 +299,10 @@ struct Main: View {
                             .buttonStyle(BorderlessButtonStyle())
                         }
                         
-                        Picker("Select Layout", selection: $layouts.currentLayoutName) {
+                        Picker("Select Layout", selection: Binding(
+                            get: { layouts.currentLayoutName },
+                            set: { layouts.selectLayout($0) }
+                        )) {
                             ForEach(Array(layouts.layouts.keys), id: \.self) { name in
                                 Text(name)
                             }
@@ -312,16 +315,7 @@ struct Main: View {
                                 layouts.currentLayoutName = preferedLayout
                             }
                         }
-                        .onChange(of: layouts.currentLayoutName) {
-                            guard !isFitting else { return }
 
-                            let wasEditing = isEditing
-                            stopEditing()
-                            userLayouts.selectLayout(layouts.currentLayoutName)
-                            if wasEditing { startEditing() }
-                            spaceLayoutPreferences.setCurrent(layoutName: layouts.currentLayoutName)
-                            spaceLayoutPreferences.save()
-                        }
                         
                         HStack(alignment: .center, spacing: 2) {
                             let buttonHeight: CGFloat = 25
@@ -849,10 +843,10 @@ struct NewView: View {
 
                         switch layoutType {
                         case .zone:
-                            layouts.createLayout(name: layoutName)
+                            guard layouts.createLayout(name: layoutName) else { return }
                             startEditing()
                         case .grid:
-                            layouts.createGridLayout(name: layoutName, rows: gridRows, columns: gridColumns)
+                            guard layouts.createGridLayout(name: layoutName, rows: gridRows, columns: gridColumns) else { return }
                         }
 
                         page = "main"
@@ -879,7 +873,19 @@ struct RenameView: View {
     @ObservedObject var layouts = userLayouts
     
     @State var layoutName: String = ""
-    
+    @State private var sourceLayout: UserLayout
+    @State private var sourceName: String
+    @State private var sourceRevision: UUID
+
+    init(page: Binding<String>, layoutName: String) {
+        _page = page
+        _layoutName = State(initialValue: layoutName)
+        let source = userLayouts.currentLayout
+        _sourceLayout = State(initialValue: source)
+        _sourceName = State(initialValue: source.name)
+        _sourceRevision = State(initialValue: source.geometryRevision)
+    }
+
     var body: some View {
         VStack {
             Text("MacsyZones").font(.headline).padding(.bottom, 10)
@@ -902,7 +908,13 @@ struct RenameView: View {
                             return
                         }
                         
-                        userLayouts.renameCurrentLayout(to: layoutName)
+                        guard layouts.currentLayout === sourceLayout,
+                              layouts.layouts[sourceName] === sourceLayout,
+                              sourceLayout.geometryRevision == sourceRevision else { page = "main"; return }
+                        guard layouts.renameCurrentLayout(to: layoutName) else {
+                            sourceRevision = sourceLayout.geometryRevision
+                            return
+                        }
                         page = "main"
                     }) {
                         Image(systemName: "checkmark").foregroundColor(.green)
@@ -920,6 +932,18 @@ struct DuplicateView: View {
     @ObservedObject var layouts = userLayouts
     
     @State var layoutName: String
+    @State private var sourceLayout: UserLayout
+    @State private var sourceName: String
+    @State private var sourceRevision: UUID
+
+    init(page: Binding<String>, layoutName: String) {
+        _page = page
+        _layoutName = State(initialValue: layoutName)
+        let source = userLayouts.currentLayout
+        _sourceLayout = State(initialValue: source)
+        _sourceName = State(initialValue: source.name)
+        _sourceRevision = State(initialValue: source.geometryRevision)
+    }
     
     @State var showAlreadyExistsAlert: Bool = false
     
@@ -950,8 +974,11 @@ struct DuplicateView: View {
                             return
                         }
                         
-                        layouts.duplicateCurrentLayout(newName: layoutName)
-                        startEditing()
+                        guard layouts.currentLayout === sourceLayout,
+                              layouts.layouts[sourceName] === sourceLayout,
+                              sourceLayout.geometryRevision == sourceRevision else { page = "main"; return }
+                        guard layouts.duplicateCurrentLayout(newName: layoutName) else { return }
+                        if layouts.currentLayout.layoutType == .zone { startEditing() }
                         
                         page = "main"
                     }) {

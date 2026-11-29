@@ -55,3 +55,6 @@ Rename/delete now stage both versioned layout and desktop preference snapshots i
 
 ## Persistence and scope regression coverage
 Added a standalone production journal extraction runner `bash scripts/check_layout_journal.sh` with 12 filesystem assertions covering pre-intent failure, partial materialization, logical reads, blocked overwrite, replay, normal commit and corrupt journal. The coordinator extraction now includes actual scope/cycling methods with deterministic visibility stubs; two new assignment scenarios cover mismatched display/Space, hidden or moved windows and cycling exclusion. These are not AppKit integration tests.
+
+## C01 editor ownership
+The global editing coordinator retains a weak reference to its originating overlay; switching selection cancels the old session and Grid cannot open a Zone editor. Create/duplicate/rename return explicit success; dialogs pin source layout identity and revision, and only successful creation/duplication starts editing. Picker selection uses an explicit setter instead of a global onChange that rewrote automatic desktop selections. Layout serialized data rolls back on failed writes. Added extracted lifecycle assertions for duplicate start, owner switching and Grid rejection.

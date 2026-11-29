@@ -534,7 +534,11 @@ class UserLayouts: UserData, ObservableObject {
     }
     
     @Published var currentLayoutName: String = "Split Screen" {
-        didSet { if oldValue != currentLayoutName { cancelLinkedResize() } }
+        didSet {
+            guard oldValue != currentLayoutName else { return }
+            cancelLinkedResize()
+            if isEditing { stopEditing() }
+        }
     }
     
     var currentLayout: UserLayout {
@@ -609,6 +613,7 @@ class UserLayouts: UserData, ObservableObject {
     }
 
     override func save() {
+        let previous = data
         lastSaveError = nil
         do {
             data = try encodedLayouts()
@@ -617,6 +622,7 @@ class UserLayouts: UserData, ObservableObject {
             lastSaveError = error
             debugLog("Error encoding layouts JSON: \(error)")
         }
+        if lastSaveError != nil { data = previous }
     }
 
     // Persist an edited zone snapshot without mutating the active layout or
@@ -667,7 +673,14 @@ class UserLayouts: UserData, ObservableObject {
     }
     
     func selectLayout(_ layoutName: String) {
+        guard layouts[layoutName] != nil, layoutName != currentLayoutName else { return }
+        let wasEditing = isEditing
+        stopEditing()
+        currentLayout.hideAllWindows()
         currentLayoutName = layoutName
+        if wasEditing && currentLayout.layoutType == .zone { startEditing() }
+        spaceLayoutPreferences.setCurrent(layoutName: layoutName)
+        spaceLayoutPreferences.reportSaveFailure()
     }
     
     func hideAllSectionWindows() {
@@ -682,11 +695,12 @@ class UserLayouts: UserData, ObservableObject {
         }
     }
     
-    func createLayout(name: String) {
+    @discardableResult
+    func createLayout(name: String) -> Bool {
         stopEditing()
         currentLayout.hideAllWindows()
 
-        if layouts.keys.contains(name) { return }
+        if layouts.keys.contains(name) { return false }
 
         let newLayout = UserLayout(name: name, sectionConfigs: [SectionConfig.defaultSection])
         layouts[name] = newLayout
@@ -695,18 +709,20 @@ class UserLayouts: UserData, ObservableObject {
         guard lastSaveError == nil else {
             layouts.removeValue(forKey: name)
             reportSaveFailure()
-            return
+            return false
         }
         currentLayoutName = name
         spaceLayoutPreferences.setCurrent(layoutName: name)
         spaceLayoutPreferences.reportSaveFailure()
+        return true
     }
 
-    func createGridLayout(name: String, rows: Int, columns: Int) {
+    @discardableResult
+    func createGridLayout(name: String, rows: Int, columns: Int) -> Bool {
         stopEditing()
         currentLayout.hideAllWindows()
 
-        if layouts.keys.contains(name) { return }
+        if layouts.keys.contains(name) { return false }
 
         let gridConfig = GridConfig(rows: rows, columns: columns)
         let newLayout = UserLayout(name: name, gridConfig: gridConfig)
@@ -716,17 +732,19 @@ class UserLayouts: UserData, ObservableObject {
         guard lastSaveError == nil else {
             layouts.removeValue(forKey: name)
             reportSaveFailure()
-            return
+            return false
         }
         currentLayoutName = name
         spaceLayoutPreferences.setCurrent(layoutName: name)
         spaceLayoutPreferences.reportSaveFailure()
+        return true
     }
     
-    func renameCurrentLayout(to newName: String) {
+    @discardableResult
+    func renameCurrentLayout(to newName: String) -> Bool {
         stopEditing()
 
-        guard newName != currentLayoutName, layouts[newName] == nil else { return }
+        guard newName != currentLayoutName, layouts[newName] == nil else { return false }
 
         if let layout = layouts[currentLayoutName] {
             layout.hideAllWindows()
@@ -747,12 +765,14 @@ class UserLayouts: UserData, ObservableObject {
                 layout.materializedLayoutWindow?.name = oldName
                 layout.materializedGridLayoutWindow?.name = oldName
                 layouts[oldName] = layout
-                return
+                return false
             }
 
             reconcileLayoutAssignments(layoutName: oldName, renamedTo: newName)
             currentLayoutName = newName
+            return true
         }
+        return false
     }
     
     func removeCurrentLayout() {
@@ -777,11 +797,12 @@ class UserLayouts: UserData, ObservableObject {
         }
     }
     
-    func duplicateCurrentLayout(newName: String) {
+    @discardableResult
+    func duplicateCurrentLayout(newName: String) -> Bool {
         stopEditing()
         currentLayout.hideAllWindows()
 
-        if layouts.keys.contains(newName) { return }
+        if layouts.keys.contains(newName) { return false }
 
         if let currentLayout = layouts[currentLayoutName] {
             let duplicatedLayout: UserLayout
@@ -801,12 +822,14 @@ class UserLayouts: UserData, ObservableObject {
             guard lastSaveError == nil else {
                 layouts.removeValue(forKey: newName)
                 reportSaveFailure()
-                return
+                return false
             }
             currentLayoutName = newName
             spaceLayoutPreferences.setCurrent(layoutName: newName)
             spaceLayoutPreferences.reportSaveFailure()
+            return true
         }
+        return false
     }
 }
 

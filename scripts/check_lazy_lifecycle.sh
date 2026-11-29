@@ -37,7 +37,7 @@ awk '
 ' "$source_root/MacsyZones/UserData.swift" >> "$test_source"
 
 awk '
-    /^func startEditing\(\) \{/ {
+    /^private weak var editingLayoutWindow:/ {
         starts++
         if (ends || inside) invalid = 1
         inside = 1
@@ -62,4 +62,4 @@ awk '
 
 cat "$root/scripts/tests/lazy-assertions.swift" >> "$test_source"
 echo "Testing lazy layout lifecycle from $source_root"
-/usr/bin/swift "$test_source"
+swift "$test_source"
