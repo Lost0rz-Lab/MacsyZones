@@ -1,0 +1,54 @@
+name: Test DMG 7130a93
+on:
+  push:
+    branches: ['test-build/dmg-7130a93']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 7130a93390ce230e6522f6992155724e1b97c499
+          persist-credentials: false
+      - name: Verify exact audited PR source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "7130a93390ce230e6522f6992155724e1b97c499"
+          git rev-parse HEAD
+          xcodebuild -version
+      - name: Build test application (Apple Silicon)
+        run: |
+          set -euo pipefail
+          xcodebuild -project MacsyZones.xcodeproj -scheme MacsyZones \
+            -configuration Debug -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/macsy-test" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          app="$RUNNER_TEMP/macsy-test/Build/Products/Debug/MacsyZones.app"
+          test -x "$app/Contents/MacOS/MacsyZones"
+          python3 scripts/check_custom_edition.py "$app"
+          lipo -archs "$app/Contents/MacOS/MacsyZones"
+          codesign --force --sign - --deep "$app"
+          codesign --verify --deep --strict "$app"
+      - name: Package and verify DMG
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/macsy-dmg-stage"
+          app="$RUNNER_TEMP/macsy-test/Build/Products/Debug/MacsyZones.app"
+          mkdir -p "$stage" dist
+          ditto "$app" "$stage/MacsyZones.app"
+          ln -s /Applications "$stage/Applications"
+          printf '%s\n' 'MacsyZones device test build' 'Source: 7130a93390ce230e6522f6992155724e1b97c499' 'Apple Silicon (arm64)' 'Ad-hoc signed; not notarized; not a production release.' > "$stage/TEST-BUILD.txt"
+          hdiutil create -volname "MacsyZones Test" -srcfolder "$stage" -format UDZO -ov dist/MacsyZones-test-7130a93-arm64.dmg
+          hdiutil verify dist/MacsyZones-test-7130a93-arm64.dmg
+          (cd dist && shasum -a 256 MacsyZones-test-7130a93-arm64.dmg > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          ls -lh dist
+      - name: Upload test package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MacsyZones-test-7130a93-arm64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
