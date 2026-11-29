@@ -85,6 +85,7 @@ class UserData {
     var data: String
     var fileName: String
     var filePath: URL
+    var lastSaveError: Error?
 
     init(name: String, data: String, fileName: String) {
         self.name = name
@@ -100,7 +101,7 @@ class UserData {
         
         if !fileManager.fileExists(atPath: appDirectory.path) {
             do {
-                try fileManager.createDirectory(at: appSupportDirectory, withIntermediateDirectories: true, attributes: nil)
+                try fileManager.createDirectory(at: appDirectory, withIntermediateDirectories: true, attributes: nil)
             } catch {
                 debugLog("Error creating config directory: \(error)")
             }
@@ -110,29 +111,25 @@ class UserData {
     }
     
     func save() {
-        let fileManager = FileManager.default
-        let appName = Bundle.main.bundleIdentifier ?? "MacsyZones"
-        let appSupportDirectory = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let appDirectory = appSupportDirectory.appendingPathComponent(appName)
-
-        if !fileManager.fileExists(atPath: appDirectory.path) {
-            do {
-                try fileManager.createDirectory(at: appDirectory, withIntermediateDirectories: true, attributes: nil)
-            } catch {
-                debugLog("Error creating directory: \(error)")
-                return
-            }
-        }
-
-        let filePath = appDirectory.appendingPathComponent(fileName)
-        
+        lastSaveError = nil
         do {
-            try data.write(to: filePath, atomically: false, encoding: .utf8)
-        } catch (let error) {
+            try FileManager.default.createDirectory(at: filePath.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true, attributes: nil)
+            try data.write(to: filePath, atomically: true, encoding: .utf8)
+        } catch {
+            lastSaveError = error
             debugLog("Error saving user data: \(error)")
         }
     }
-    
+
+    // Explicit editor actions can surface a failure without showing startup alerts.
+    func reportSaveFailure() {
+        guard let error = lastSaveError else { return }
+        DispatchQueue.main.async {
+            NSAlert(error: error).runModal()
+        }
+    }
+
     func load() {
         let fileManager = FileManager.default
         
@@ -527,6 +524,7 @@ class UserLayouts: UserData, ObservableObject {
     }
 
     override func save() {
+        lastSaveError = nil
         do {
             var layoutsData = UserLayoutsData(version: 2, layouts: [:])
 
@@ -551,6 +549,7 @@ class UserLayouts: UserData, ObservableObject {
                 super.save()
             }
         } catch {
+            lastSaveError = error
             debugLog("Error encoding layouts JSON: \(error)")
         }
     }
@@ -625,14 +624,22 @@ class UserLayouts: UserData, ObservableObject {
             layouts[newName] = layout
 
             let oldName = currentLayoutName
-            reconcileLayoutAssignments(layoutName: oldName, renamedTo: newName)
-            spaceLayoutPreferences.reconcileLayoutReferences(oldName: oldName, renamedTo: newName)
             layouts.removeValue(forKey: oldName)
-
-            currentLayoutName = newName
-            spaceLayoutPreferences.setCurrent(layoutName: newName)
-
             save()
+            guard lastSaveError == nil else {
+                layouts.removeValue(forKey: newName)
+                layout.name = oldName
+                layout.materializedLayoutWindow?.name = oldName
+                layout.materializedGridLayoutWindow?.name = oldName
+                layouts[oldName] = layout
+                reportSaveFailure()
+                return
+            }
+
+            reconcileLayoutAssignments(layoutName: oldName, renamedTo: newName)
+            currentLayoutName = newName
+            spaceLayoutPreferences.reconcileLayoutReferences(oldName: oldName, renamedTo: newName)
+            spaceLayoutPreferences.reportSaveFailure()
         }
     }
     
@@ -642,19 +649,22 @@ class UserLayouts: UserData, ObservableObject {
         if layouts.count < 2 { return }
         
         if let layout = layouts[currentLayoutName] {
+            let oldName = currentLayoutName
+            layouts.removeValue(forKey: oldName)
+            save()
+            guard lastSaveError == nil else {
+                layouts[oldName] = layout
+                reportSaveFailure()
+                return
+            }
             layout.materializedLayoutWindow?.closeAllWindows()
-            
-            reconcileLayoutAssignments(layoutName: currentLayoutName, deleted: true)
-            spaceLayoutPreferences.reconcileLayoutReferences(oldName: currentLayoutName)
-            layouts.removeValue(forKey: currentLayoutName)
-            
-            let fallbackLayout = layouts.keys.first!
-            
+            layout.materializedGridLayoutWindow?.close()
+            reconcileLayoutAssignments(layoutName: oldName, deleted: true)
+            let fallbackLayout = layouts.keys.sorted().first!
             currentLayoutName = fallbackLayout
-            spaceLayoutPreferences.setCurrent(layoutName: fallbackLayout)
+            spaceLayoutPreferences.reconcileLayoutReferences(oldName: oldName)
+            spaceLayoutPreferences.reportSaveFailure()
         }
-        
-        save()
     }
     
     func duplicateCurrentLayout(newName: String) {

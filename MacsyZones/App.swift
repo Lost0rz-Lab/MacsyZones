@@ -45,6 +45,7 @@ var accessibilityDialog: AccessibilityDialog?
 var updateFailedDialog: UpdateFailedDialog?
 
 var mouseUpMonitor: Any?
+var rightMouseDownMonitor: Any?
 var mouseDownMonitor: Any?
 var mouseDragMonitor: Any?
 
@@ -818,7 +819,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
     }
     
     private func monitorRightClick() {
-        mouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: .rightMouseDown) { event in
+        rightMouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: .rightMouseDown) { event in
             if !macsyReady.isReady { return }
             if event.buttonNumber != 1 { return }
             if !appSettings.snapWithRightClick { return }
@@ -847,9 +848,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, Sen
     }
     
     func applicationWillTerminate(_ notification: Notification) {
-        if let mouseUpMonitor = mouseUpMonitor {
-            NSEvent.removeMonitor(mouseUpMonitor)
+        for monitor in [mouseUpMonitor, mouseDownMonitor, mouseDragMonitor, rightMouseDownMonitor].compactMap({ $0 }) {
+            NSEvent.removeMonitor(monitor)
         }
+        mouseUpMonitor = nil
+        mouseDownMonitor = nil
+        mouseDragMonitor = nil
+        rightMouseDownMonitor = nil
     }
 }
 

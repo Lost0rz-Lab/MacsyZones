@@ -446,14 +446,10 @@ class QuickSnapper: ObservableObject {
             let pid = app.processIdentifier as pid_t
             let element = AXUIElementCreateApplication(pid)
             
-            var windowList: CFArray
             var windowListRef: CFTypeRef?
             let result = AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &windowListRef)
-            if result != .success { continue }
-            windowList = windowListRef as! CFArray
-            
             if result == .success,
-               let windowList = windowList as? [AXUIElement] {
+               let windowList = windowListRef as? [AXUIElement] {
                 
                 for window in windowList {
                     var titleValue: CFTypeRef?
@@ -462,7 +458,8 @@ class QuickSnapper: ObservableObject {
                                                 &titleValue)
                     
                     if let title = titleValue as? String, !title.isEmpty {
-                        let windowId = getWindowID(from: window)
+                        guard let identity = SnapWindowIdentity(window), identity.pid == pid else { continue }
+                        let windowId = identity.windowId
                         let icon = app.icon.map { Image(nsImage: $0) } ?? Image(systemName: "app.badge")
                         
                         windows.append(QuickSnapperItem(name: title,

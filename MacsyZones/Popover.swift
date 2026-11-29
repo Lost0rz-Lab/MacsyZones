@@ -1012,10 +1012,17 @@ struct GridEditorView: View {
 
     @State var gridRows: Int
     @State var gridColumns: Int
+    @State private var editingLayout: UserLayout
+    @State private var editingRevision: UUID
+    @State private var editingName: String
 
     init(page: Binding<String>) {
         _page = page
-        let config = userLayouts.currentLayout.gridConfig ?? GridConfig.defaultGrid
+        let layout = userLayouts.currentLayout
+        _editingLayout = State(initialValue: layout)
+        _editingRevision = State(initialValue: layout.geometryRevision)
+        _editingName = State(initialValue: layout.name)
+        let config = layout.gridConfig ?? GridConfig.defaultGrid
         _gridRows = State(initialValue: config.rows)
         _gridColumns = State(initialValue: config.columns)
     }
@@ -1024,7 +1031,7 @@ struct GridEditorView: View {
         VStack(spacing: 12) {
             Text("MacsyZones").font(.headline).padding(.bottom, 4)
 
-            Text("Edit Grid: \(layouts.currentLayoutName)").font(.subheadline)
+            Text("Edit Grid: \(editingName)").font(.subheadline)
 
             GridPreview(rows: gridRows, columns: gridColumns)
                 .frame(width: 200, height: 130)
@@ -1048,16 +1055,26 @@ struct GridEditorView: View {
 
                 Button(action: {
                     let newConfig = GridConfig(rows: gridRows, columns: gridColumns)
-                    let layout = layouts.currentLayout
-                    guard layout.layoutType == .grid else { return }
-                    if layout.gridConfig?.rows != newConfig.rows || layout.gridConfig?.columns != newConfig.columns {
-                        // Grid selections have no independent region identity yet.
-                        reconcileLayoutAssignments(layoutName: layout.name, deleted: true)
-                    }
+                    let layout = editingLayout
+                    guard layouts.currentLayout === layout,
+                          layouts.layouts[editingName] === layout,
+                          layout.geometryRevision == editingRevision,
+                          layout.layoutType == .grid else { page = "main"; return }
+                    let previous = layout.gridConfig
+                    let changed = previous?.rows != newConfig.rows || previous?.columns != newConfig.columns
+                    guard changed else { page = "main"; return }
                     layout.gridConfig = newConfig
-                    layout.gridLayoutWindow?.gridConfig = newConfig
-                    layouts.currentLayout.gridLayoutWindow?.updateView()
                     layouts.save()
+                    guard layouts.lastSaveError == nil else {
+                        layout.gridConfig = previous
+                        editingRevision = layout.geometryRevision
+                        layouts.reportSaveFailure()
+                        return
+                    }
+                    reconcileLayoutAssignments(layoutName: layout.name, deleted: true)
+                    layout.materializedGridLayoutWindow?.hide()
+                    layout.materializedGridLayoutWindow?.gridConfig = newConfig
+                    layout.materializedGridLayoutWindow?.updateView()
                     page = "main"
                 }) {
                     Image(systemName: "checkmark").foregroundColor(.green)

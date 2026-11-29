@@ -1734,6 +1734,11 @@ class LayoutWindow: ObservableObject {
     
     func closeAllWindows() {
         cancelLinkedResize(for: self)
+        visibilityRevision = UUID()
+        isShown = false
+        for resizer in sectionResizers { resizer.orderOut(nil); resizer.close() }
+        sectionResizers.removeAll()
+        activeSnapResizers.removeAll()
         for sectionWindow in sectionWindows {
             sectionWindow.window.close()
             sectionWindow.editorWindow.close()
@@ -2182,6 +2187,8 @@ class GridLayoutWindow {
     var window: NSWindow
     var selectionState = GridSelectionState()
     var isShown = false
+    private var visibilityRevision = UUID()
+    private var shownScreenNumber: Int?
 
     init(name: String, gridConfig: GridConfig) {
         self.name = name
@@ -2218,15 +2225,15 @@ class GridLayoutWindow {
     }
 
     func show() {
+        guard let focusedScreen = getFocusedScreen(),
+              let screenNumber = getScreenNumber(screen: focusedScreen) else { hide(); return }
         let wasShown = isShown
+        visibilityRevision = UUID()
         isShown = true
-
-        if let focusedScreen = getFocusedScreen() {
-            window.setFrame(focusedScreen.visibleFrame, display: true, animate: false)
-
-            if appSettings.enableLayoutSwitcher {
-                layoutSwitcherPanel.show(on: focusedScreen)
-            }
+        shownScreenNumber = screenNumber
+        window.setFrame(focusedScreen.visibleFrame, display: true, animate: false)
+        if appSettings.enableLayoutSwitcher {
+            layoutSwitcherPanel.show(on: focusedScreen)
         }
 
         selectionState.reset()
@@ -2247,20 +2254,41 @@ class GridLayoutWindow {
     }
 
     func hide() {
+        let revision = UUID()
+        visibilityRevision = revision
         isShown = false
+        shownScreenNumber = nil
+        selectionState.reset()
         layoutSwitcherPanel.hide()
 
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.35
             self.window.animator().alphaValue = 0
-        }, completionHandler: {
+        }, completionHandler: { [weak self] in
+            guard let self, self.visibilityRevision == revision, !self.isShown else { return }
             self.window.orderOut(nil)
-            self.selectionState.reset()
         })
     }
 
+    func close() {
+        visibilityRevision = UUID()
+        isShown = false
+        shownScreenNumber = nil
+        selectionState.reset()
+        window.orderOut(nil)
+        window.close()
+    }
+
+    private func selectionScreen() -> NSScreen? {
+        guard isShown, let number = shownScreenNumber,
+              let screen = resolveScreen(screenNumber: number),
+              let focused = getFocusedScreen(), getScreenNumber(screen: focused) == number,
+              SnapFitPolicy.matches(window.frame, screen.visibleFrame) else { return nil }
+        return screen
+    }
+
     func setAnchorAtMousePosition() {
-        guard let screen = getFocusedScreen() else { return }
+        guard let screen = selectionScreen() else { return }
         let mouseLocation = NSEvent.mouseLocation
 
         if let cell = gridConfig.cellAt(point: mouseLocation, on: screen) {
@@ -2272,7 +2300,7 @@ class GridLayoutWindow {
 
     func updateSelectionToMousePosition() {
         guard selectionState.isSelecting else { return }
-        guard let screen = getFocusedScreen() else { return }
+        guard let screen = selectionScreen() else { return }
         let mouseLocation = NSEvent.mouseLocation
 
         if let cell = gridConfig.cellAt(point: mouseLocation, on: screen) {
@@ -2282,7 +2310,7 @@ class GridLayoutWindow {
 
     func getSelectionRect() -> NSRect? {
         guard let bounds = selectionState.selectionBounds,
-              let screen = getFocusedScreen() else { return nil }
+              let screen = selectionScreen() else { return nil }
 
         return gridConfig.getSelectionRect(
             fromRow: bounds.minRow,
@@ -2295,7 +2323,7 @@ class GridLayoutWindow {
 
     func getSelectionAXRect() -> NSRect? {
         guard let bounds = selectionState.selectionBounds,
-              let screen = getFocusedScreen() else { return nil }
+              let screen = selectionScreen() else { return nil }
 
         return gridConfig.getSelectionAXRect(
             fromRow: bounds.minRow,

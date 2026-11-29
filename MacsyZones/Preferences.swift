@@ -46,6 +46,7 @@ class SpaceLayoutPreferences: UserData {
 
     func reconcileLayoutReferences(oldName: String, renamedTo: String? = nil) {
         let affected = spaces.filter { $0.value == oldName }.map { $0.key }
+        lastSaveError = nil
         guard !affected.isEmpty else { return }
         for key in affected {
             if let renamedTo { spaces[key] = renamedTo }
@@ -124,12 +125,14 @@ class SpaceLayoutPreferences: UserData {
     }
 
     override func save() {
+        lastSaveError = nil
         do {
             let jsonData = try JSONEncoder().encode(spaces)
             let jsonString = String(data: jsonData, encoding: .utf8) ?? "{}"
             data = jsonString
             super.save()
         } catch {
+            lastSaveError = error
             debugLog("Error saving SpaceLayoutPreferences: \(error)")
         }
     }
